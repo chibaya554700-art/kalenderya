@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "282209267875",
+    "project_id": "kalenderya",
+    "storage_bucket": "kalenderya.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:282209267875:android:c98fc9807d2e4ef17d4f16",
+        "android_client_info": {
+          "package_name": "com.kalenderya.kalenderya"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDP9kItDv9lL8_WrAfxsY_T2d-I1ENfiwE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
