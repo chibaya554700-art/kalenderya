@@ -1,14 +1,21 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
+import 'app_router.dart';
+import 'core/theme.dart';
 import 'firebase_options.dart';
+import 'providers/auth_viewmodel.dart';
+import 'providers/cart_viewmodel.dart';
+import 'providers/customer_viewmodel.dart';
+import 'providers/orders_viewmodel.dart';
+import 'providers/seller_viewmodel.dart';
+import 'services/app_repository.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  await AppRepository.instance.initialize();
   runApp(const KalenderyaApp());
 }
 
@@ -17,26 +24,30 @@ class KalenderyaApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Kalenderya',
-      theme: ThemeData(colorSchemeSeed: Colors.orange, useMaterial3: true),
-      home: Scaffold(
-        appBar: AppBar(title: const Text('Kalenderya')),
-        body: Center(
-          child: ElevatedButton(
-            onPressed: () async {
-              try {
-                await FirebaseFirestore.instance
-                    .collection('_test')
-                    .add({'hello': 'world'});
-                debugPrint('Write succeeded');
-              } catch (e) {
-                debugPrint('Firestore error: $e');
-              }
-            },
-            child: const Text('Test Firestore'),
-          ),
+    return MultiProvider(
+      providers: [
+        ChangeNotifierProvider.value(value: AppRepository.instance),
+        ChangeNotifierProvider(
+          create: (context) => AuthViewModel(context.read<AppRepository>()),
         ),
+        ChangeNotifierProvider(
+          create: (context) => CartViewModel(context.read<AppRepository>()),
+        ),
+        ChangeNotifierProvider(
+          create: (context) => CustomerViewModel(context.read<AppRepository>()),
+        ),
+        ChangeNotifierProvider(
+          create: (context) => OrdersViewModel(context.read<AppRepository>()),
+        ),
+        ChangeNotifierProvider(
+          create: (context) => SellerViewModel(context.read<AppRepository>()),
+        ),
+      ],
+      child: MaterialApp.router(
+        title: 'Kalenderya',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.light,
+        routerConfig: appRouter,
       ),
     );
   }

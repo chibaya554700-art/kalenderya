@@ -1,0 +1,100 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function ownsStore(storeId) {
+      return signedIn()
+        && get(/databases/$(database)/documents/stores/$(storeId)).data.ownerId
+          == request.auth.uid;
+    }
+
+    function ownsStoreAfter(storeId) {
+      return signedIn()
+        && getAfter(/databases/$(database)/documents/stores/$(storeId)).data.ownerId
+          == request.auth.uid;
+    }
+
+    match /users/{userId} {
+      allow read, write: if signedIn() && request.auth.uid == userId;
+
+      match /notifications/{notificationId} {
+        allow read, update, delete: if signedIn() && request.auth.uid == userId;
+        allow create: if signedIn()
+          && (request.auth.uid == userId
+            || (request.resource.data.orderId is string
+              && get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.customerId == userId
+              && ownsStore(get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.storeId)));
+      }
+    }
+
+    match /stores/{storeId} {
+      allow read: if resource.data.isActive == true
+        || (signedIn() && resource.data.ownerId == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.ownerId == request.auth.uid;
+      allow update: if (signedIn() && resource.data.ownerId == request.auth.uid)
+        || validReportCountUpdate();
+      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
+
+      function validReportCountUpdate() {
+        let report = getAfter(/databases/$(database)/documents/reports/$(request.resource.data.lastReportId)).data;
+        return signedIn()
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['reportCount', 'lastReportId', 'updatedAt'])
+          && request.resource.data.reportCount == resource.data.reportCount + 1
+          && report.storeId == storeId
+          && report.reporterId == request.auth.uid;
+      }
+    }
+
+    match /menuItems/{itemId} {
+      allow read: if true;
+      allow create: if ownsStoreAfter(request.resource.data.storeId);
+      allow delete: if ownsStore(resource.data.storeId);
+      allow update: if ownsStore(resource.data.storeId)
+        || customerStockChange();
+
+      function customerStockChange() {
+        let orderId = request.resource.data.lastOrderId;
+        let order = getAfter(/databases/$(database)/documents/orders/$(orderId)).data;
+        let line = order.lines[resource.data.id];
+        let delta = request.resource.data.stockRemaining - resource.data.stockRemaining;
+        return signedIn()
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['stockRemaining', 'lastOrderId', 'updatedAt'])
+          && line is map
+          && order.storeId == resource.data.storeId
+          && order.customerId == request.auth.uid
+          && ((order.status == 'pending' && delta == -line.qty)
+            || (order.status == 'cancelled' && delta == line.qty));
+      }
+    }
+
+    match /orders/{orderId} {
+      allow read: if signedIn()
+        && (resource.data.customerId == request.auth.uid
+          || ownsStore(resource.data.storeId));
+      allow create: if signedIn()
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.lines is map;
+      allow update: if ownsStore(resource.data.storeId)
+        || (signedIn()
+          && resource.data.customerId == request.auth.uid
+          && resource.data.status == 'pending'
+          && request.resource.data.status == 'cancelled'
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'updatedAt']));
+      allow delete: if ownsStore(resource.data.storeId);
+    }
+
+    match /reports/{reportId} {
+      allow create: if signedIn()
+        && request.resource.data.reporterId == request.auth.uid;
+      allow read, update, delete: if false;
+    }
+  }
+}
