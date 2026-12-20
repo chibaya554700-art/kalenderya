@@ -1,18 +1,25 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../core/base_viewmodel.dart';
 import '../models/models.dart';
+import '../services/cloudinary_service.dart';
 
 /// Seller dashboard, daily menu, incoming orders, store settings.
 class SellerViewModel extends BaseViewModel {
   SellerViewModel(super.repo);
+
+  DateTime menuDate = DateTime.now();
 
   Store? get store {
     final id = repo.user.storeId;
     return id == null ? null : repo.storeById(id);
   }
 
-  List<MenuItem> get items => store == null ? [] : repo.itemsOf(store!.id);
+  List<MenuItem> get items =>
+      store == null ? [] : repo.itemsOnDate(store!.id, menuDate);
 
   List<Order> get orders =>
       repo.orders.where((o) => o.storeId == store?.id).toList();
@@ -68,7 +75,10 @@ class SellerViewModel extends BaseViewModel {
 
   // ---- store
   void toggleOpen(bool v) {
-    store?.isOpen = v;
+    final currentStore = store;
+    if (currentStore == null) return;
+    currentStore.isOpen = v;
+    if (v) currentStore.isActive = true;
     repo.storeChanged();
   }
 
@@ -92,6 +102,15 @@ class SellerViewModel extends BaseViewModel {
     repo.storeChanged();
   }
 
+  /// Uploads the store profile photo to Cloudinary and saves its URL in Firestore.
+  Future<void> saveStorePhoto(XFile photo) async {
+    final s = store;
+    if (s == null) return;
+
+    final photoUrl = await CloudinaryService().uploadImage(photo);
+    await repo.saveStorePhoto(s.id, photoUrl);
+  }
+
   void deactivate() {
     final s = store;
     if (s != null) repo.deactivateStore(s.id);
@@ -100,7 +119,24 @@ class SellerViewModel extends BaseViewModel {
   // ---- menu
   void copyYesterday() {
     final s = store;
-    if (s != null) repo.copyYesterday(s.id);
+    if (s != null) repo.copyMenuForDate(s.id, menuDate);
+  }
+
+  Future<bool> copyPreviousDayMenu() async {
+    final s = store;
+    if (s == null) return false;
+    return repo.copyMenuForDate(s.id, menuDate);
+  }
+
+  void setMenuDate(DateTime date) {
+    final next = DateTime(date.year, date.month, date.day);
+    if (menuDate.year == next.year &&
+        menuDate.month == next.month &&
+        menuDate.day == next.day) {
+      return;
+    }
+    menuDate = next;
+    notifyListeners();
   }
 
   /// Change the daily limit; remaining portions follow the same difference.
@@ -117,16 +153,29 @@ class SellerViewModel extends BaseViewModel {
     repo.itemChanged(item);
   }
 
-  void saveItem({
+  Future<void> saveItem({
     MenuItem? existing,
     required String name,
     required int price,
     required String description,
     required int portions,
     required bool available,
-  }) {
+    XFile? photo,
+    bool removePhoto = false,
+  }) async {
     final s = store;
     if (s == null) return;
+
+    String? photoData = existing?.photoData;
+    if (removePhoto) photoData = null;
+    if (photo != null) {
+      final encoded = base64Encode(await photo.readAsBytes());
+      if (encoded.length > 700000) {
+        throw ArgumentError('That photo is too large. Pick a smaller one.');
+      }
+      photoData = encoded;
+    }
+
     if (existing != null) {
       final diff = portions - existing.stockLimit;
       existing
@@ -135,10 +184,20 @@ class SellerViewModel extends BaseViewModel {
         ..description = description
         ..stockLimit = portions
         ..stockRemaining = (existing.stockRemaining + diff).clamp(0, portions)
-        ..isAvailable = available;
+        ..isAvailable = available
+        ..photoData = photoData;
       repo.itemChanged(existing);
     } else {
-      repo.saveItem(
+      final normalizedName = name.trim().toLowerCase();
+      String? replacesItemId;
+      for (final item in repo.menuForStore(s.id)) {
+        if (item.menuDate == null &&
+            item.name.trim().toLowerCase() == normalizedName) {
+          replacesItemId = item.id;
+          break;
+        }
+      }
+      await repo.saveItem(
         MenuItem(
           id: repo.nextItemId(s.id),
           storeId: s.id,
@@ -148,6 +207,9 @@ class SellerViewModel extends BaseViewModel {
           stockLimit: portions,
           stockRemaining: portions,
           isAvailable: available,
+          photoData: photoData,
+          menuDate: DateTime(menuDate.year, menuDate.month, menuDate.day),
+          replacesItemId: replacesItemId,
         ),
       );
     }
@@ -156,20 +218,11 @@ class SellerViewModel extends BaseViewModel {
   void deleteItem(MenuItem item) => repo.deleteItem(item);
 
   // ---- orders
-  void accept(Order o) => repo.updateStatus(o, OrderStatus.confirmed);
-  void decline(Order o) => repo.cancelOrder(o, OrderStatus.declined);
+  void accept(Order o) => repo.acceptOrder(o);
+  void decline(Order o) => repo.declineOrder(o);
   void markPaid(Order o) => repo.markPaid(o);
 
   void advance(Order o) {
-    switch (o.status) {
-      case OrderStatus.confirmed:
-        repo.updateStatus(o, OrderStatus.preparing);
-      case OrderStatus.preparing:
-        repo.updateStatus(o, OrderStatus.ready);
-      case OrderStatus.ready:
-        repo.updateStatus(o, OrderStatus.completed);
-      default:
-        break;
-    }
+    repo.advanceOrder(o);
   }
 }

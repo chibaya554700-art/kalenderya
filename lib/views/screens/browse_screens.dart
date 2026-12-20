@@ -12,29 +12,42 @@ import '../../providers/orders_viewmodel.dart';
 
 /// Adds to the cart. If the cart holds another store's items, asks first
 /// (one cart = one store). Returns true when the item ended up in the cart.
-Future<bool> addToCart(BuildContext context, Store s, MenuItem item,
-    {int qty = 1}) async {
+Future<bool> addToCart(
+  BuildContext context,
+  Store s,
+  MenuItem item, {
+  int qty = 1,
+}) async {
+  if (context.read<AuthViewModel>().role != AccountRole.customer) return false;
   final cart = context.read<CartViewModel>();
-  if (cart.add(s, item, qty: qty)) return true;
+  final customer = context.read<CustomerViewModel>();
+  final pickupDate = customer.days[customer.dayIndex];
+  if (cart.add(s, item, qty: qty, date: pickupDate)) return true;
+  final switchingDate = cart.store?.id == s.id;
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
       backgroundColor: Colors.white,
       title: const Text('Start a new cart?'),
       content: Text(
-          'Your cart has items from ${cart.store?.name}. Adding ${item.name} from ${s.name} will clear it.'),
+        switchingDate
+            ? 'Your cart is for ${formatPickupDate(cart.pickupDate!)}. Adding ${item.name} for ${formatPickupDate(pickupDate)} will clear it.'
+            : 'Your cart has items from ${cart.store?.name}. Adding ${item.name} from ${s.name} will clear it.',
+      ),
       actions: [
         TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Keep my cart')),
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('Keep my cart'),
+        ),
         FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Start new cart')),
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('Start new cart'),
+        ),
       ],
     ),
   );
   if (ok == true) {
-    cart.startNew(s, item, qty: qty);
+    cart.startNew(s, item, qty: qty, date: pickupDate);
     return true;
   }
   return false;
@@ -56,6 +69,7 @@ class StoreCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final closed = !store.isOpen;
+    final rating = context.watch<CustomerViewModel>().storeRating(store.id);
     return AppCard(
       padding: EdgeInsets.zero,
       onTap: onTap,
@@ -64,15 +78,21 @@ class StoreCard extends StatelessWidget {
         children: [
           Container(
             height: 84,
+            clipBehavior: Clip.antiAlias,
             decoration: const BoxDecoration(
               color: AppColors.ubeLight,
               borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
             ),
             child: Stack(
               children: [
-                const Center(
-                    child: Icon(Icons.rice_bowl_outlined,
-                        size: 30, color: Color(0xFF8E7BCB))),
+                Positioned.fill(
+                  child: StorePhoto(
+                    data: store.photoBase64,
+                    url: store.photoUrl,
+                    width: double.infinity,
+                    height: 84,
+                  ),
+                ),
                 Positioned(
                   top: 8,
                   right: 8,
@@ -86,23 +106,37 @@ class StoreCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(store.name,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w800, fontSize: 13)),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        store.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                    RatingLabel(summary: rating),
+                  ],
+                ),
                 const SizedBox(height: 2),
-                Text('${store.description} · Pickup only',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style:
-                        const TextStyle(color: AppColors.muted, fontSize: 10)),
+                Text(
+                  '${store.description} · Pickup only',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: AppColors.muted, fontSize: 10),
+                ),
                 const SizedBox(height: 8),
                 Row(
                   children: [
-                    Icon(Icons.access_time,
-                        size: 13,
-                        color: closed ? AppColors.muted : AppColors.ube),
+                    Icon(
+                      Icons.access_time,
+                      size: 13,
+                      color: closed ? AppColors.muted : AppColors.ube,
+                    ),
                     const SizedBox(width: 4),
                     Expanded(
                       child: Text(
@@ -112,9 +146,10 @@ class StoreCard extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: closed ? AppColors.muted : AppColors.ube),
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: closed ? AppColors.muted : AppColors.ube,
+                        ),
                       ),
                     ),
                   ],
@@ -154,16 +189,23 @@ class HomeScreen extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Magandang araw, ${auth.firstName}',
-                              style: const TextStyle(
-                                  color: Color(0xCCFFFFFF), fontSize: 13)),
+                          Text(
+                            'Magandang araw, ${auth.firstName}',
+                            style: const TextStyle(
+                              color: Color(0xCCFFFFFF),
+                              fontSize: 13,
+                            ),
+                          ),
                           const SizedBox(height: 4),
-                          const Text("What's for lunch today?",
-                              style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 24,
-                                  fontWeight: FontWeight.w800,
-                                  height: 1.15)),
+                          const Text(
+                            "What's for lunch today?",
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 24,
+                              fontWeight: FontWeight.w800,
+                              height: 1.15,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -171,10 +213,6 @@ class HomeScreen extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 16),
-                ModeToggle(
-                  mode: auth.mode,
-                  onChanged: (m) => switchMode(context, m),
-                ),
               ],
             ),
           ),
@@ -194,11 +232,7 @@ class HomeScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 14),
-          DayChips(
-            days: vm.days,
-            selected: vm.dayIndex,
-            onSelect: vm.setDay,
-          ),
+          DayChips(days: vm.days, selected: vm.dayIndex, onSelect: vm.setDay),
           if (active != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
@@ -222,35 +256,48 @@ class HomeScreen extends StatelessWidget {
                                   mainAxisAlignment:
                                       MainAxisAlignment.spaceBetween,
                                   children: [
-                                    const Text('YOUR ACTIVE ORDER',
-                                        style: TextStyle(
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.w800,
-                                            color: AppColors.calamansiText)),
-                                    Pill(active.status.label,
-                                        bg: const Color(0xFFFFE08A),
-                                        fg: AppColors.calamansiText),
+                                    const Text(
+                                      'YOUR ACTIVE ORDER',
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w800,
+                                        color: AppColors.calamansiText,
+                                      ),
+                                    ),
+                                    Pill(
+                                      active.status.label,
+                                      bg: const Color(0xFFFFE08A),
+                                      fg: AppColors.calamansiText,
+                                    ),
                                   ],
                                 ),
                                 const SizedBox(height: 6),
                                 Text(
-                                    '#${active.orderNumber} · ${active.storeName}',
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 14)),
+                                  '#${active.orderNumber} · ${active.storeName}',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 14,
+                                  ),
+                                ),
                                 const SizedBox(height: 4),
                                 Row(
                                   mainAxisAlignment:
                                       MainAxisAlignment.spaceBetween,
                                   children: [
-                                    const Text('Pickup time',
-                                        style: TextStyle(
-                                            color: AppColors.muted,
-                                            fontSize: 12)),
-                                    Text(active.pickupTime,
-                                        style: const TextStyle(
-                                            fontWeight: FontWeight.w800,
-                                            fontSize: 13)),
+                                    const Text(
+                                      'Pickup time',
+                                      style: TextStyle(
+                                        color: AppColors.muted,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                    Text(
+                                      active.pickupTime,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 13,
+                                      ),
+                                    ),
                                   ],
                                 ),
                               ],
@@ -340,11 +387,13 @@ class BrowseScreen extends StatelessWidget {
                     selectedColor: AppColors.ube,
                     backgroundColor: Colors.white,
                     side: BorderSide(
-                        color: sel ? AppColors.ube : AppColors.line),
+                      color: sel ? AppColors.ube : AppColors.line,
+                    ),
                     labelStyle: TextStyle(
-                        color: sel ? Colors.white : AppColors.ink,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 12),
+                      color: sel ? Colors.white : AppColors.ink,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12,
+                    ),
                     onSelected: (_) => vm.setCategory(c),
                   );
                 },
@@ -352,36 +401,41 @@ class BrowseScreen extends StatelessWidget {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 14, 24, 8),
-              child: Text('${vm.openCount} open today',
-                  style: const TextStyle(
-                      color: AppColors.muted,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600)),
+              child: Text(
+                '${vm.openCount} open today',
+                style: const TextStyle(
+                  color: AppColors.muted,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ),
             Expanded(
               child: vm.loading
                   ? const SkeletonView() // Screen 28
                   : stores.isEmpty
-                      ? const Center(
-                          child: Text('No karenderyas found.',
-                              style: TextStyle(color: AppColors.muted)))
-                      : GridView.builder(
-                          padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
-                          gridDelegate:
-                              const SliverGridDelegateWithFixedCrossAxisCount(
+                  ? const Center(
+                      child: Text(
+                        'No karenderyas found.',
+                        style: TextStyle(color: AppColors.muted),
+                      ),
+                    )
+                  : GridView.builder(
+                      padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
                             crossAxisCount: 2,
                             mainAxisSpacing: 12,
                             crossAxisSpacing: 12,
                             childAspectRatio: 0.78,
                           ),
-                          itemCount: stores.length,
-                          itemBuilder: (_, i) => StoreCard(
-                            store: stores[i],
-                            left: vm.portionsLeft(stores[i]),
-                            onTap: () =>
-                                context.push('/store/${stores[i].id}'),
-                          ),
-                        ),
+                      itemCount: stores.length,
+                      itemBuilder: (_, i) => StoreCard(
+                        store: stores[i],
+                        left: vm.portionsLeft(stores[i]),
+                        onTap: () => context.push('/store/${stores[i].id}'),
+                      ),
+                    ),
             ),
           ],
         ),
@@ -424,14 +478,17 @@ class StoreMenuScreen extends StatelessWidget {
                 height: MediaQuery.of(context).padding.top + 130,
                 child: Stack(
                   children: [
-                    const Center(
-                        child: Icon(Icons.storefront_outlined,
-                            size: 44, color: Color(0xFF8E7BCB))),
-                    Positioned(
-                      left: 16,
-                      bottom: 40,
-                      child: const CircleBack(),
+                    Positioned.fill(
+                      child: StorePhoto(
+                        data: store.photoBase64,
+                        url: store.photoUrl,
+                        width: double.infinity,
+                        height: double.infinity,
+                        iconSize: 44,
+                        placeholderIcon: Icons.storefront_outlined,
+                      ),
                     ),
+                    Positioned(left: 16, bottom: 40, child: const CircleBack()),
                     Positioned(
                       right: 16,
                       bottom: 40,
@@ -445,8 +502,11 @@ class StoreMenuScreen extends StatelessWidget {
                           child: const SizedBox(
                             width: 40,
                             height: 40,
-                            child: Icon(Icons.flag_outlined,
-                                color: AppColors.ink, size: 20),
+                            child: Icon(
+                              Icons.flag_outlined,
+                              color: AppColors.ink,
+                              size: 20,
+                            ),
                           ),
                         ),
                       ),
@@ -458,76 +518,97 @@ class StoreMenuScreen extends StatelessWidget {
                 child: Container(
                   decoration: const BoxDecoration(
                     color: AppColors.bg,
-                    borderRadius:
-                        BorderRadius.vertical(top: Radius.circular(28)),
+                    borderRadius: BorderRadius.vertical(
+                      top: Radius.circular(28),
+                    ),
                   ),
                   child: ListView(
                     padding: EdgeInsets.only(bottom: showCartBar ? 90 : 24),
                     children: [
                       Padding(
                         padding: const EdgeInsets.fromLTRB(24, 22, 24, 4),
-                        child: Text(store.name,
-                            style: const TextStyle(
-                                fontSize: 22, fontWeight: FontWeight.w800)),
+                        child: Text(
+                          store.name,
+                          style: const TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 24),
                         child: Row(
                           children: [
-                            Text(store.isOpen ? 'Open' : 'Closed',
-                                style: TextStyle(
-                                    color: store.isOpen
-                                        ? AppColors.green
-                                        : AppColors.muted,
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 12)),
-                            Text(' · Pickup only · ${store.description}',
-                                style: const TextStyle(
-                                    color: AppColors.muted, fontSize: 12)),
+                            Text(
+                              store.isOpen ? 'Open' : 'Closed',
+                              style: TextStyle(
+                                color: store.isOpen
+                                    ? AppColors.green
+                                    : AppColors.muted,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 12,
+                              ),
+                            ),
+                            Text(
+                              ' · Pickup only · ${store.description}',
+                              style: const TextStyle(
+                                color: AppColors.muted,
+                                fontSize: 12,
+                              ),
+                            ),
                           ],
                         ),
                       ),
                       const SizedBox(height: 14),
                       DayChips(
-                          days: vm.days,
-                          selected: vm.dayIndex,
-                          onSelect: vm.setDay),
+                        days: vm.days,
+                        selected: vm.dayIndex,
+                        onSelect: vm.setDay,
+                      ),
                       Padding(
                         padding: const EdgeInsets.fromLTRB(24, 12, 24, 4),
                         child: Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 12),
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
                           decoration: BoxDecoration(
                             color: AppColors.calamansiSoft,
                             borderRadius: BorderRadius.circular(14),
                           ),
                           child: Row(
                             children: [
-                              const Icon(Icons.access_time,
-                                  size: 16, color: AppColors.calamansiText),
+                              const Icon(
+                                Icons.access_time,
+                                size: 16,
+                                color: AppColors.calamansiText,
+                              ),
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                    'Order until ${store.cutoffLabel}',
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 12,
-                                        color: AppColors.calamansiText)),
+                                  'Order until ${store.cutoffLabel}',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12,
+                                    color: AppColors.calamansiText,
+                                  ),
+                                ),
                               ),
                               if (vm.dayIndex == 0)
-                                Text(_timeLeft(store.cutoff),
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 12,
-                                        color: AppColors.calamansiText)),
+                                Text(
+                                  _timeLeft(store.cutoff),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 12,
+                                    color: AppColors.calamansiText,
+                                  ),
+                                ),
                             ],
                           ),
                         ),
                       ),
                       if (items.isEmpty)
-                        EmptyMenuView(
-                          onTryAnotherDay: vm.nextDay,
-                        )
+                        EmptyMenuView(onTryAnotherDay: vm.nextDay)
                       else
                         for (final item in items)
                           Padding(
@@ -555,21 +636,32 @@ class StoreMenuScreen extends StatelessWidget {
                     onTap: () => context.push('/cart'),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 20, vertical: 16),
+                        horizontal: 20,
+                        vertical: 16,
+                      ),
                       child: Row(
                         children: [
-                          const Icon(Icons.shopping_bag_outlined,
-                              color: Colors.white, size: 20),
+                          const Icon(
+                            Icons.shopping_bag_outlined,
+                            color: Colors.white,
+                            size: 20,
+                          ),
                           const SizedBox(width: 10),
-                          const Text('View cart',
-                              style: TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w800)),
+                          const Text(
+                            'View cart',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
                           const Spacer(),
-                          Text('${cart.count} items · ${peso(cart.total)}',
-                              style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w700)),
+                          Text(
+                            '${cart.count} items · ${peso(cart.total)}',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -590,6 +682,7 @@ class _MenuItemTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final rating = context.watch<CustomerViewModel>().menuItemRating(item.id);
     return AppCard(
       onTap: () => context.push('/item/${store.id}/${item.id}'),
       child: Row(
@@ -598,13 +691,25 @@ class _MenuItemTile extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(item.name,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w800, fontSize: 14)),
+                Text(
+                  item.name,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 14,
+                  ),
+                ),
                 const SizedBox(height: 2),
-                Text(peso(item.price),
-                    style: const TextStyle(
-                        color: AppColors.ube, fontWeight: FontWeight.w800)),
+                Text(
+                  peso(item.price),
+                  style: const TextStyle(
+                    color: AppColors.ube,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                if (rating != null) ...[
+                  const SizedBox(height: 3),
+                  RatingLabel(summary: rating),
+                ],
                 const SizedBox(height: 6),
                 PortionBadge(left: item.left),
               ],
@@ -613,7 +718,7 @@ class _MenuItemTile extends StatelessWidget {
           Stack(
             clipBehavior: Clip.none,
             children: [
-              const FoodIcon(size: 60),
+              MenuPhoto(data: item.photoData, width: 60, height: 60),
               Positioned(
                 right: -6,
                 bottom: -6,
@@ -661,9 +766,14 @@ class EmptyMenuView extends StatelessWidget {
                 width: 96,
                 height: 96,
                 decoration: const BoxDecoration(
-                    color: AppColors.ubeLight, shape: BoxShape.circle),
-                child: const Icon(Icons.calendar_month_outlined,
-                    size: 44, color: AppColors.ube),
+                  color: AppColors.ubeLight,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.calendar_month_outlined,
+                  size: 44,
+                  color: AppColors.ube,
+                ),
               ),
               const CircleAvatar(
                 radius: 13,
@@ -673,18 +783,27 @@ class EmptyMenuView extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 18),
-          const Text('No menu posted yet',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          const Text(
+            'No menu posted yet',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+          ),
           const SizedBox(height: 6),
-          const Text('This karenderya has no menu for the selected date.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: AppColors.muted, fontSize: 13)),
+          const Text(
+            'This karenderya has no menu for the selected date.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppColors.muted, fontSize: 13),
+          ),
           const SizedBox(height: 22),
-          AppButton('Try another day',
-              style: BtnStyle.outlined, onPressed: onTryAnotherDay),
+          AppButton(
+            'Try another day',
+            style: BtnStyle.outlined,
+            onPressed: onTryAnotherDay,
+          ),
           const SizedBox(height: 10),
-          AppButton('Browse other karenderyas',
-              onPressed: () => context.go('/browse')),
+          AppButton(
+            'Browse other karenderyas',
+            onPressed: () => context.go('/browse'),
+          ),
         ],
       ),
     );
@@ -693,8 +812,11 @@ class EmptyMenuView extends StatelessWidget {
 
 // ----------------------------------------------------- 09 Item detail
 class ItemDetailScreen extends StatefulWidget {
-  const ItemDetailScreen(
-      {super.key, required this.storeId, required this.itemId});
+  const ItemDetailScreen({
+    super.key,
+    required this.storeId,
+    required this.itemId,
+  });
   final String storeId;
   final String itemId;
 
@@ -715,6 +837,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     }
     final qty = _qty.clamp(1, item.left < 1 ? 1 : item.left);
     final canAdd = !item.soldOut && store.isOpen;
+    final rating = vm.menuItemRating(item.id);
 
     return Scaffold(
       backgroundColor: AppColors.ubeLight,
@@ -724,9 +847,15 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
             height: MediaQuery.of(context).padding.top + 200,
             child: Stack(
               children: [
-                const Center(
-                    child: Icon(Icons.rice_bowl_outlined,
-                        size: 64, color: Color(0xFF8E7BCB))),
+                Positioned.fill(
+                  child: MenuPhoto(
+                    data: item.photoData,
+                    width: double.infinity,
+                    height: MediaQuery.of(context).padding.top + 200,
+                    iconSize: 64,
+                    borderRadius: 0,
+                  ),
+                ),
                 Positioned(
                   left: 16,
                   top: MediaQuery.of(context).padding.top + 8,
@@ -749,29 +878,47 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                   Row(
                     children: [
                       Expanded(
-                        child: Text(item.name,
-                            style: const TextStyle(
-                                fontSize: 22, fontWeight: FontWeight.w800)),
+                        child: Text(
+                          item.name,
+                          style: const TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ),
                       PortionBadge(left: item.left),
                     ],
                   ),
                   const SizedBox(height: 2),
-                  Text(peso(item.price),
-                      style: const TextStyle(
-                          color: AppColors.ube,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800)),
+                  Text(
+                    peso(item.price),
+                    style: const TextStyle(
+                      color: AppColors.ube,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  if (rating != null) ...[
+                    const SizedBox(height: 4),
+                    RatingLabel(summary: rating),
+                  ],
                   const SizedBox(height: 10),
-                  Text(item.description,
-                      style: const TextStyle(
-                          color: AppColors.muted, fontSize: 13, height: 1.4)),
+                  Text(
+                    item.description,
+                    style: const TextStyle(
+                      color: AppColors.muted,
+                      fontSize: 13,
+                      height: 1.4,
+                    ),
+                  ),
                   const SizedBox(height: 18),
                   AppCard(
                     child: Row(
                       children: [
-                        const Text('Quantity',
-                            style: TextStyle(fontWeight: FontWeight.w700)),
+                        const Text(
+                          'Quantity',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
                         const Spacer(),
                         QtyStepper(
                           qty: qty,
@@ -791,15 +938,20 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                     ),
                     child: const Row(
                       children: [
-                        Icon(Icons.info_outline,
-                            size: 16, color: AppColors.calamansiText),
+                        Icon(
+                          Icons.info_outline,
+                          size: 16,
+                          color: AppColors.calamansiText,
+                        ),
                         SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                              'Portions are held when you place the reservation.',
-                              style: TextStyle(
-                                  fontSize: 12,
-                                  color: AppColors.calamansiText)),
+                            'Portions are held when you place the reservation.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppColors.calamansiText,
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -814,8 +966,11 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                       onPressed: canAdd
                           ? () async {
                               final added = await addToCart(
-                                  context, store, item,
-                                  qty: qty);
+                                context,
+                                store,
+                                item,
+                                qty: qty,
+                              );
                               if (added && context.mounted) context.pop();
                             }
                           : null,

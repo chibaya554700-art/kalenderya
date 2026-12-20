@@ -124,7 +124,11 @@ class _ReportStoreScreenState extends State<ReportStoreScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
               child: AppButton('Send report', onPressed: () {
-                vm.report(widget.storeId, _reason, _details.text.trim());
+                vm.reportStore(
+                  storeId: widget.storeId,
+                  reason: _reason,
+                  details: _details.text.trim(),
+                );
                 final messenger = ScaffoldMessenger.of(context);
                 context.pop();
                 messenger.showSnackBar(const SnackBar(

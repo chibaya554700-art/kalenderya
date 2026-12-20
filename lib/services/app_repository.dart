@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide Order;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../models/models.dart';
 
@@ -56,12 +58,16 @@ class AppRepository extends ChangeNotifier {
   static final AppRepository instance = AppRepository._();
 
   bool isOffline = false;
+  bool authStateReady = false;
+  bool userProfileReady = false;
+  bool get isSignedIn => _auth.currentUser != null;
 
   final FirebaseAuth _auth = FirebaseAuth.instance;
   final FirebaseFirestore _db = FirebaseFirestore.instance;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _storesSub;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _ownedStoresSub;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _menuItemsSub;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _ratingsSub;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _customerOrdersSub;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _sellerOrdersSub;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _notificationsSub;
@@ -69,6 +75,8 @@ class AppRepository extends ChangeNotifier {
   StreamSubscription<User?>? _authSub;
   final Map<String, Store> _storeCache = {};
   final Map<String, Order> _orderCache = {};
+  List<OrderRating> _ratings = [];
+  final Set<String> _cancellingOrderIds = {};
   String? _sellerOrderStoreId;
   String? firebaseDataError;
 
@@ -100,6 +108,21 @@ class AppRepository extends ChangeNotifier {
       _menuItems
         ..clear()
         ..addAll(_groupMenuItems(snapshot.docs));
+      notifyListeners();
+    }, onError: _onFirestoreError);
+    _ratingsSub ??= _db.collectionGroup('ratings').snapshots().listen((
+      snapshot,
+    ) {
+      _ratings = snapshot.docs.map((doc) {
+        final data = doc.data();
+        return OrderRating(
+          orderId: doc.reference.parent.parent?.id ?? '',
+          storeId: data['storeId'] as String? ?? '',
+          subjectType: data['subjectType'] as String? ?? '',
+          subjectId: data['subjectId'] as String? ?? '',
+          rating: data['rating'] as int? ?? 0,
+        );
+      }).toList();
       notifyListeners();
     }, onError: _onFirestoreError);
     _authSub ??= _auth.authStateChanges().listen(
@@ -138,6 +161,7 @@ class AppRepository extends ChangeNotifier {
   }
 
   void _watchUser(User? account) {
+    authStateReady = true;
     _profileSub?.cancel();
     _ownedStoresSub?.cancel();
     _customerOrdersSub?.cancel();
@@ -150,9 +174,12 @@ class AppRepository extends ChangeNotifier {
     if (account == null) {
       _orders = [];
       currentUser = AppUser(id: 'guest', name: 'Guest', phone: '', email: '');
+      userProfileReady = true;
       notifyListeners();
       return;
     }
+    userProfileReady = false;
+    notifyListeners();
 
     _ownedStoresSub = _db
         .collection('stores')
@@ -178,9 +205,11 @@ class AppRepository extends ChangeNotifier {
             'User',
         phone: (data['phone'] as String?) ?? account.phoneNumber ?? '',
         email: (data['email'] as String?) ?? account.email ?? '',
+        role: _accountRole(data['role']),
         storeId: data['storeId'] as String?,
       );
       _watchSellerOrders(currentUser.storeId);
+      userProfileReady = true;
       notifyListeners();
     }, onError: _onFirestoreError);
 
@@ -247,6 +276,16 @@ class AppRepository extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool _canManageStore(String storeId) {
+    final store = storeById(storeId);
+    return currentUser.role == AccountRole.seller &&
+        currentUser.storeId == storeId &&
+        store?.ownerId == currentUser.id;
+  }
+
+  AccountRole _accountRole(Object? raw) =>
+      raw == 'seller' ? AccountRole.seller : AccountRole.customer;
+
   Map<String, List<MenuItem>> _groupMenuItems(
     List<QueryDocumentSnapshot<Map<String, dynamic>>> docs,
   ) {
@@ -269,20 +308,21 @@ class AppRepository extends ChangeNotifier {
       );
       final account = credential.user;
       if (account == null) return 'Firebase did not return an account.';
+      final profile = await _db.collection('users').doc(account.uid).get();
+      final data = profile.data() ?? <String, dynamic>{};
       currentUser = AppUser(
         id: account.uid,
-        name: account.displayName ?? email.split('@').first,
-        phone: account.phoneNumber ?? '',
-        email: account.email ?? email,
+        name:
+            data['name'] as String? ??
+            account.displayName ??
+            email.split('@').first,
+        phone: data['phone'] as String? ?? account.phoneNumber ?? '',
+        email: data['email'] as String? ?? account.email ?? email,
+        role: _accountRole(data['role']),
+        storeId: data['storeId'] as String?,
       );
-      final profile = await _db.collection('users').doc(account.uid).get();
-      if (profile.exists) {
-        final data = profile.data()!;
-        currentUser
-          ..name = data['name'] as String? ?? currentUser.name
-          ..phone = data['phone'] as String? ?? currentUser.phone
-          ..storeId = data['storeId'] as String?;
-      }
+      authStateReady = true;
+      userProfileReady = true;
       notifyListeners();
       return null;
     } on FirebaseAuthException catch (e) {
@@ -297,6 +337,7 @@ class AppRepository extends ChangeNotifier {
     String phone,
     String email,
     String password,
+    AccountRole role,
   ) async {
     try {
       final credential = await _auth.createUserWithEmailAndPassword(
@@ -311,14 +352,18 @@ class AppRepository extends ChangeNotifier {
         name: name,
         phone: phone,
         email: account.email ?? email,
+        role: role,
       );
       await _db.collection('users').doc(account.uid).set({
         'name': name,
         'phone': phone,
         'email': account.email ?? email,
+        'role': role.name,
         'storeId': null,
         'updatedAt': FieldValue.serverTimestamp(),
       });
+      authStateReady = true;
+      userProfileReady = true;
       notifyListeners();
       return null;
     } on FirebaseAuthException catch (e) {
@@ -331,6 +376,8 @@ class AppRepository extends ChangeNotifier {
   Future<void> signOut() async {
     await _auth.signOut();
     currentUser = AppUser(id: 'guest', name: 'Guest', phone: '', email: '');
+    authStateReady = true;
+    userProfileReady = true;
     notifyListeners();
   }
 
@@ -356,11 +403,138 @@ class AppRepository extends ChangeNotifier {
     }
   }
 
-  List<MenuItem> itemsOf(String storeId, {int dayOffset = 0}) =>
-      menuForStore(storeId);
+  List<MenuItem> itemsOf(String storeId, {int dayOffset = 0}) {
+    final date = DateTime.now().add(Duration(days: dayOffset));
+    return itemsOnDate(storeId, date);
+  }
+
+  List<MenuItem> itemsOnDate(String storeId, DateTime date) {
+    final key = _menuDateKey(date);
+    final allItems = menuForStore(storeId);
+    final datedItems = allItems
+        .where(
+          (item) =>
+              item.menuDate != null && _menuDateKey(item.menuDate!) == key,
+        )
+        .toList();
+    final datedNames = datedItems
+        .map((item) => item.name.trim().toLowerCase())
+        .toSet();
+    final replacedItemIds = datedItems
+        .map((item) => item.replacesItemId)
+        .whereType<String>()
+        .toSet();
+    final legacyItems = allItems.where(
+      (item) =>
+          item.menuDate == null &&
+          !replacedItemIds.contains(item.id) &&
+          !datedNames.contains(item.name.trim().toLowerCase()),
+    );
+    // Undated legacy menu entries stay available on every date. Once a seller
+    // creates a dated copy, that dated entry replaces the legacy version for
+    // that date and gets its own stock document.
+    return [...legacyItems, ...datedItems];
+  }
 
   int portionsLeft(String storeId) =>
       itemsOf(storeId).fold(0, (total, item) => total + item.left);
+
+  RatingSummary? storeRating(String storeId) =>
+      _ratingSummary('store', storeId);
+
+  RatingSummary? menuItemRating(String itemId) =>
+      _ratingSummary('item', itemId);
+
+  RatingSummary? _ratingSummary(String subjectType, String subjectId) {
+    final matches = _ratings
+        .where((r) => r.subjectType == subjectType && r.subjectId == subjectId)
+        .toList();
+    if (matches.isEmpty) return null;
+    final total = matches.fold<int>(
+      0,
+      (accumulator, r) => accumulator + r.rating,
+    );
+    return RatingSummary(
+      average: total / matches.length,
+      count: matches.length,
+    );
+  }
+
+  bool hasOrderRating(String orderId, String subjectType, String subjectId) =>
+      _ratings.any(
+        (r) =>
+            r.orderId == orderId &&
+            r.subjectType == subjectType &&
+            r.subjectId == subjectId,
+      );
+
+  Future<void> submitOrderRatings({
+    required Order order,
+    required int storeRating,
+    required Map<String, int> itemRatings,
+  }) async {
+    final uid = _auth.currentUser?.uid;
+    final itemIds = order.lines.map((line) => line.item.id).toSet();
+    if (currentUser.role != AccountRole.customer ||
+        uid == null ||
+        uid != order.customerId ||
+        order.status != OrderStatus.completed) {
+      throw StateError('Only the customer can rate a completed order.');
+    }
+    if (storeRating < 1 ||
+        storeRating > 5 ||
+        itemRatings.keys.toSet().difference(itemIds).isNotEmpty ||
+        itemIds.difference(itemRatings.keys.toSet()).isNotEmpty ||
+        itemRatings.values.any((rating) => rating < 1 || rating > 5)) {
+      throw ArgumentError(
+        'Choose a 1 to 5 star rating for the store and each item.',
+      );
+    }
+    if (hasOrderRating(order.id, 'store', order.storeId)) {
+      throw StateError('You have already rated this order.');
+    }
+
+    final batch = _db.batch();
+    final ratings = <OrderRating>[
+      OrderRating(
+        orderId: order.id,
+        storeId: order.storeId,
+        subjectType: 'store',
+        subjectId: order.storeId,
+        rating: storeRating,
+      ),
+      for (final entry in itemRatings.entries)
+        OrderRating(
+          orderId: order.id,
+          storeId: order.storeId,
+          subjectType: 'item',
+          subjectId: entry.key,
+          rating: entry.value,
+        ),
+    ];
+    for (final rating in ratings) {
+      final ratingId = rating.subjectType == 'store'
+          ? 'store'
+          : rating.subjectId;
+      batch.set(
+        _db
+            .collection('orders')
+            .doc(order.id)
+            .collection('ratings')
+            .doc(ratingId),
+        {
+          'storeId': rating.storeId,
+          'subjectType': rating.subjectType,
+          'subjectId': rating.subjectId,
+          'rating': rating.rating,
+          'createdAt': FieldValue.serverTimestamp(),
+        },
+      );
+    }
+    await batch.commit();
+    _ratings = [..._ratings, ...ratings];
+    notifyListeners();
+  }
 
   Order? orderById(String id) {
     for (final order in _orders) {
@@ -373,6 +547,7 @@ class AppRepository extends ChangeNotifier {
     required Store store,
     required List<CartLine> lines,
     required String pickupTime,
+    DateTime? pickupDate,
     required PaymentMethod method,
     required String note,
   }) async {
@@ -380,6 +555,7 @@ class AppRepository extends ChangeNotifier {
       store: store,
       lines: lines,
       pickupTime: pickupTime,
+      pickupDate: pickupDate ?? DateTime.now(),
       paymentMethod: method,
       note: note,
     );
@@ -417,6 +593,21 @@ class AppRepository extends ChangeNotifier {
         (item) => item.orderId == order.id,
       );
       _saveNotification(notification);
+      final store = storeById(order.storeId);
+      if (store != null) {
+        _saveNotification(
+          AppNotification(
+            id: 'seller_order_${order.id}',
+            title: 'New order received',
+            body: '${order.customerName} placed order #${order.orderNumber}.',
+            icon: Icons.receipt_long_outlined,
+            ago: 'Just now',
+            orderId: order.id,
+            read: false,
+          ),
+          userId: store.ownerId,
+        );
+      }
       notifyListeners();
       return order;
     } catch (_) {
@@ -438,15 +629,29 @@ class AppRepository extends ChangeNotifier {
       dismissNotification(notification.id);
 
   void storeChanged() {
-    final store = storeById(currentUser.storeId ?? '');
+    final storeId = currentUser.storeId;
+    if (storeId == null || !_canManageStore(storeId)) return;
+    final store = storeById(storeId);
     if (store != null) {
       _persist(_db.collection('stores').doc(store.id).set(_storeData(store)));
     }
     notifyListeners();
   }
 
+  Future<void> saveStorePhoto(String storeId, String photoUrl) async {
+    final store = storeById(storeId);
+    if (store == null || !_canManageStore(storeId)) return;
+    await _db.collection('stores').doc(store.id).update({
+      'photoUrl': photoUrl,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+    store.photoUrl = photoUrl;
+    notifyListeners();
+  }
+
   void itemChanged([MenuItem? item]) {
     if (item != null) {
+      if (!_canManageStore(item.storeId)) return;
       _persist(
         _db.collection('menuItems').doc(item.id).set(_menuItemData(item)),
       );
@@ -456,21 +661,44 @@ class AppRepository extends ChangeNotifier {
 
   void copyYesterday(String storeId) {
     copyYesterdayMenu(storeId);
-    for (final item in itemsOf(storeId)) {
-      _persist(
-        _db.collection('menuItems').doc(item.id).set(_menuItemData(item)),
-      );
-    }
-    notifyListeners();
   }
 
   String nextItemId(String storeId) =>
       'item_${DateTime.now().microsecondsSinceEpoch}';
 
-  void saveItem(MenuItem item) {
-    _menuItems.putIfAbsent(item.storeId, () => []).add(item);
-    _persist(_db.collection('menuItems').doc(item.id).set(_menuItemData(item)));
+  Future<void> saveItem(MenuItem item) async {
+    if (!_canManageStore(item.storeId)) {
+      throw StateError('Only the store owner can manage this menu.');
+    }
+    await _db.collection('menuItems').doc(item.id).set(_menuItemData(item));
+    final list = _menuItems.putIfAbsent(item.storeId, () => []);
+    list.removeWhere((existing) => existing.id == item.id);
+    list.add(item);
     notifyListeners();
+  }
+
+  Future<void> updateMenuItem(MenuItem item) async {
+    if (!_canManageStore(item.storeId)) {
+      throw StateError('Only the store owner can manage this menu.');
+    }
+    await _db.collection('menuItems').doc(item.id).set(_menuItemData(item));
+    notifyListeners();
+  }
+
+  Future<String> encodeMenuPhoto(XFile image) async {
+    final bytes = await image.readAsBytes();
+    if (bytes.length > 400 * 1024) {
+      throw ArgumentError('Choose a photo smaller than 400 KB.');
+    }
+    return base64Encode(bytes);
+  }
+
+  Future<String> encodeStorePhoto(XFile image) async {
+    final bytes = await image.readAsBytes();
+    if (bytes.length > 700 * 1024) {
+      throw ArgumentError('Choose a smaller store photo and try again.');
+    }
+    return base64Encode(bytes);
   }
 
   void deleteItem(MenuItem item) {
@@ -480,6 +708,7 @@ class AppRepository extends ChangeNotifier {
   }
 
   void updateStatus(Order order, OrderStatus status) {
+    if (!_canManageStore(order.storeId)) return;
     order.status = status;
     _persist(_db.collection('orders').doc(order.id).set(_orderData(order)));
     notifyListeners();
@@ -489,8 +718,8 @@ class AppRepository extends ChangeNotifier {
     final batch = _db.batch();
     batch.set(_db.collection('orders').doc(order.id), _orderData(order));
     for (final line in order.lines) {
-      batch.set(_db.collection('menuItems').doc(line.item.id), {
-        ..._menuItemData(line.item, includeUpdatedAt: false),
+      batch.update(_db.collection('menuItems').doc(line.item.id), {
+        'stockRemaining': line.item.stockRemaining,
         'lastOrderId': order.id,
         'updatedAt': FieldValue.serverTimestamp(),
       });
@@ -819,10 +1048,13 @@ class AppRepository extends ChangeNotifier {
     required Store store,
     required List<CartLine> lines,
     required String pickupTime,
+    required DateTime pickupDate,
     required PaymentMethod paymentMethod,
     required String note,
   }) {
-    if (_auth.currentUser == null) {
+    if (_auth.currentUser == null ||
+        currentUser.role != AccountRole.customer ||
+        currentUser.id != _auth.currentUser!.uid) {
       throw AuthenticationRequiredException();
     }
     if (isOffline) {
@@ -871,6 +1103,7 @@ class AppRepository extends ChangeNotifier {
       customerPhone: currentUser.phone,
       lines: lines.map((l) => CartLine(l.item, l.qty)).toList(),
       pickupTime: pickupTime,
+      pickupDate: pickupDate,
       paymentMethod: paymentMethod,
       note: note,
       paid: false,
@@ -897,42 +1130,111 @@ class AppRepository extends ChangeNotifier {
     return order;
   }
 
-  // Cancel order (returns portions to stock)
-  void cancelOrder(Order order, [OrderStatus status = OrderStatus.cancelled]) {
-    if (order.status == OrderStatus.cancelled ||
-        order.status == OrderStatus.declined) {
-      return;
+  // Cancel a pending customer order and return stock in one Firestore transaction.
+  Future<bool> cancelOrder(Order order) async {
+    if (order.status != OrderStatus.pending ||
+        _cancellingOrderIds.contains(order.id) ||
+        currentUser.role != AccountRole.customer ||
+        currentUser.id != order.customerId) {
+      return false;
     }
-    // Return portions to stock
-    for (final line in order.lines) {
-      final currentItem = itemById(order.storeId, line.item.id);
-      if (currentItem != null) {
-        currentItem.stockRemaining += line.qty;
-      }
+    final userId = _auth.currentUser?.uid;
+    if (currentUser.role != AccountRole.customer ||
+        userId == null ||
+        userId != order.customerId) {
+      return false;
     }
-    order.status = status;
 
-    _notifications.insert(
-      0,
-      AppNotification(
-        id: 'n_${DateTime.now().millisecondsSinceEpoch}',
-        title: 'Order cancelled',
-        body:
-            'Order #${order.orderNumber} was cancelled. Portions returned to stock.',
-        icon: Icons.cancel_outlined,
-        ago: 'Just now',
-        orderId: order.id,
-        read: false,
-      ),
+    _cancellingOrderIds.add(order.id);
+    final orderRef = _db.collection('orders').doc(order.id);
+    final notification = AppNotification(
+      id: 'order_cancelled_${order.id}',
+      title: 'Order cancelled',
+      body:
+          'Order #${order.orderNumber} was cancelled. Portions returned to stock.',
+      icon: Icons.cancel_outlined,
+      ago: 'Just now',
+      orderId: order.id,
+      read: false,
     );
-    _persistOrderAndStock(order);
-    _saveNotification(_notifications.first, userId: order.customerId);
-    notifyListeners();
+    try {
+      final didCancel = await _db.runTransaction<bool>((transaction) async {
+        final orderSnapshot = await transaction.get(orderRef);
+        final orderData = orderSnapshot.data();
+        if (!orderSnapshot.exists ||
+            orderData == null ||
+            orderData['customerId'] != userId ||
+            orderData['status'] != OrderStatus.pending.name) {
+          return false;
+        }
+
+        final rawLines = Map<String, dynamic>.from(
+          orderData['lines'] as Map? ?? {},
+        );
+        final itemSnapshots =
+            <String, DocumentSnapshot<Map<String, dynamic>>>{};
+        final quantities = <String, int>{};
+        for (final entry in rawLines.entries) {
+          final line = Map<String, dynamic>.from(entry.value as Map);
+          final quantity = line['qty'] as int? ?? 0;
+          if (quantity <= 0) return false;
+          quantities[entry.key] = quantity;
+          itemSnapshots[entry.key] = await transaction.get(
+            _db.collection('menuItems').doc(entry.key),
+          );
+        }
+        if (quantities.isEmpty ||
+            itemSnapshots.values.any((item) => !item.exists)) {
+          return false;
+        }
+
+        // Read all transaction documents before writing any of them.
+        transaction.update(orderRef, {
+          'status': OrderStatus.cancelled.name,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        for (final entry in quantities.entries) {
+          final itemSnapshot = itemSnapshots[entry.key]!;
+          final itemData = itemSnapshot.data()!;
+          transaction.update(itemSnapshot.reference, {
+            'stockRemaining':
+                (itemData['stockRemaining'] as int? ?? 0) + entry.value,
+            'lastOrderId': order.id,
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        }
+        transaction.set(
+          _db
+              .collection('users')
+              .doc(userId)
+              .collection('notifications')
+              .doc(notification.id),
+          _notificationData(notification),
+        );
+        return true;
+      });
+
+      if (!didCancel) return false;
+      order.status = OrderStatus.cancelled;
+      _notifications.removeWhere((item) => item.id == notification.id);
+      _notifications.insert(0, notification);
+      firebaseDataError = null;
+      notifyListeners();
+      return true;
+    } catch (error) {
+      firebaseDataError = error.toString();
+      debugPrint('Firestore order cancellation failed: $error');
+      notifyListeners();
+      return false;
+    } finally {
+      _cancellingOrderIds.remove(order.id);
+    }
   }
 
   // Decline order by seller (returns portions to stock)
   void declineOrder(Order order) {
-    if (order.status == OrderStatus.cancelled ||
+    if (!_canManageStore(order.storeId) ||
+        order.status == OrderStatus.cancelled ||
         order.status == OrderStatus.declined) {
       return;
     }
@@ -965,6 +1267,10 @@ class AppRepository extends ChangeNotifier {
 
   // Accept order
   void acceptOrder(Order order) {
+    if (!_canManageStore(order.storeId) ||
+        order.status != OrderStatus.pending) {
+      return;
+    }
     order.status = OrderStatus.confirmed;
     _notifications.insert(
       0,
@@ -985,45 +1291,53 @@ class AppRepository extends ChangeNotifier {
 
   // Advance order status
   void advanceOrder(Order order) {
+    if (!_canManageStore(order.storeId)) return;
+    AppNotification? notification;
     if (order.status == OrderStatus.confirmed) {
       order.status = OrderStatus.preparing;
-      _notifications.insert(
-        0,
-        AppNotification(
-          id: 'n_${DateTime.now().millisecondsSinceEpoch}',
-          title: 'Your order is being prepared',
-          body: '#${order.orderNumber} is now being cooked.',
-          icon: Icons.soup_kitchen_outlined,
-          ago: 'Just now',
-          orderId: order.id,
-          read: false,
-        ),
+      notification = AppNotification(
+        id: 'n_${DateTime.now().microsecondsSinceEpoch}',
+        title: 'Your order is being prepared',
+        body: '#${order.orderNumber} is now being cooked.',
+        icon: Icons.soup_kitchen_outlined,
+        ago: 'Just now',
+        orderId: order.id,
+        read: false,
       );
     } else if (order.status == OrderStatus.preparing) {
       order.status = OrderStatus.ready;
-      _notifications.insert(
-        0,
-        AppNotification(
-          id: 'n_${DateTime.now().millisecondsSinceEpoch}',
-          title: 'Ready for pickup',
-          body: '#${order.orderNumber} is ready! Collect at the counter.',
-          icon: Icons.check_circle_outline,
-          ago: 'Just now',
-          orderId: order.id,
-          read: false,
-        ),
+      notification = AppNotification(
+        id: 'n_${DateTime.now().microsecondsSinceEpoch}',
+        title: 'Ready for pickup',
+        body: '#${order.orderNumber} is ready! Collect at the counter.',
+        icon: Icons.check_circle_outline,
+        ago: 'Just now',
+        orderId: order.id,
+        read: false,
       );
     } else if (order.status == OrderStatus.ready) {
       order.status = OrderStatus.completed;
+      notification = AppNotification(
+        id: 'n_${DateTime.now().microsecondsSinceEpoch}',
+        title: 'Order completed',
+        body:
+            '#${order.orderNumber} has been marked completed. You can now rate the store and menu items.',
+        icon: Icons.check_circle_outline,
+        ago: 'Just now',
+        orderId: order.id,
+        read: false,
+      );
+    } else {
+      return;
     }
     _persist(_db.collection('orders').doc(order.id).set(_orderData(order)));
-    if (_notifications.isNotEmpty && _notifications.first.orderId == order.id) {
-      _saveNotification(_notifications.first, userId: order.customerId);
-    }
+    _notifications.insert(0, notification);
+    _saveNotification(notification, userId: order.customerId);
     notifyListeners();
   }
 
   void markOrderPaid(Order order) {
+    if (!_canManageStore(order.storeId)) return;
     order.paid = true;
     _notifications.insert(
       0,
@@ -1043,18 +1357,27 @@ class AppRepository extends ChangeNotifier {
   }
 
   // Store Management
-  Store createStore({
+  Future<Store> createStore({
     required String name,
     required String category,
     required String location,
     required String description,
     required bool acceptsCash,
     required bool acceptsOnline,
-  }) {
+    String? photoUrl,
+  }) async {
+    final account = _auth.currentUser;
+    if (account == null || currentUser.role != AccountRole.seller) {
+      throw AuthenticationRequiredException();
+    }
+    if (currentUser.storeId != null) {
+      throw StateError('This seller already has a store.');
+    }
+
     final newId = 's_${DateTime.now().millisecondsSinceEpoch}';
     final store = Store(
       id: newId,
-      ownerId: currentUser.id,
+      ownerId: account.uid,
       name: name,
       category: category,
       description: description,
@@ -1064,36 +1387,47 @@ class AppRepository extends ChangeNotifier {
       isActive: true,
       acceptsCash: acceptsCash,
       acceptsOnline: acceptsOnline,
+      photoUrl: photoUrl,
     );
-    _stores.insert(0, store);
+    final initialItem = MenuItem(
+      id: 'i_${newId}_1',
+      storeId: newId,
+      name: 'Special Ulam',
+      price: 60,
+      description: 'Special dish of the day',
+      stockLimit: 20,
+      stockRemaining: 20,
+      isAvailable: true,
+      menuDate: DateTime.now(),
+    );
+    final storeRef = _db.collection('stores').doc(newId);
+
+    try {
+      final batch = _db.batch();
+      batch.set(storeRef, _storeData(store));
+      batch.set(
+        _db.collection('menuItems').doc(initialItem.id),
+        _menuItemData(initialItem),
+      );
+      batch.set(_db.collection('users').doc(account.uid), {
+        'name': currentUser.name,
+        'phone': currentUser.phone,
+        'email': currentUser.email,
+        'storeId': newId,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      await batch.commit();
+    } catch (error) {
+      firebaseDataError = error.toString();
+      debugPrint('Firestore store creation failed: $error');
+      rethrow;
+    }
+
+    _storeCache[newId] = store;
+    _menuItems[newId] = [initialItem];
     currentUser.storeId = newId;
-    _menuItems[newId] = [
-      MenuItem(
-        id: 'i_${newId}_1',
-        storeId: newId,
-        name: 'Special Ulam',
-        price: 60,
-        description: 'Special dish of the day',
-        stockLimit: 20,
-        stockRemaining: 20,
-        isAvailable: true,
-      ),
-    ];
-    final batch = _db.batch();
-    batch.set(_db.collection('stores').doc(newId), _storeData(store));
-    batch.set(
-      _db.collection('menuItems').doc(_menuItems[newId]!.first.id),
-      _menuItemData(_menuItems[newId]!.first),
-    );
-    batch.set(_db.collection('users').doc(currentUser.id), {
-      'name': currentUser.name,
-      'phone': currentUser.phone,
-      'email': currentUser.email,
-      'storeId': newId,
-      'updatedAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
-    _persist(batch.commit());
-    notifyListeners();
+    firebaseDataError = null;
+    _publishStores();
     return store;
   }
 
@@ -1104,6 +1438,7 @@ class AppRepository extends ChangeNotifier {
     required bool acceptsCash,
     required bool acceptsOnline,
   }) {
+    if (!_canManageStore(storeId)) return;
     final store = storeById(storeId);
     if (store != null) {
       store.name = name;
@@ -1116,15 +1451,19 @@ class AppRepository extends ChangeNotifier {
   }
 
   void toggleStoreOpen(String storeId, bool isOpen) {
+    if (!_canManageStore(storeId)) return;
     final store = storeById(storeId);
     if (store != null) {
       store.isOpen = isOpen;
+      if (isOpen) store.isActive = true;
+      if (isOpen) store.isActive = true;
       _persist(_db.collection('stores').doc(store.id).set(_storeData(store)));
       notifyListeners();
     }
   }
 
   void setStoreCutoff(String storeId, TimeOfDay cutoff) {
+    if (!_canManageStore(storeId)) return;
     final store = storeById(storeId);
     if (store != null) {
       store.cutoff = cutoff;
@@ -1134,19 +1473,11 @@ class AppRepository extends ChangeNotifier {
   }
 
   void deactivateStore(String storeId) {
+    if (!_canManageStore(storeId)) return;
     final store = storeById(storeId);
     if (store != null) {
       store.isActive = false;
       store.isOpen = false;
-      if (currentUser.storeId == storeId) {
-        currentUser.storeId = null;
-        _persist(
-          _db.collection('users').doc(currentUser.id).set({
-            'storeId': null,
-            'updatedAt': FieldValue.serverTimestamp(),
-          }, SetOptions(merge: true)),
-        );
-      }
       _persist(_db.collection('stores').doc(store.id).set(_storeData(store)));
       notifyListeners();
     }
@@ -1162,6 +1493,7 @@ class AppRepository extends ChangeNotifier {
     required int portions,
     required bool available,
   }) {
+    if (!_canManageStore(storeId)) return;
     final list = _menuItems.putIfAbsent(storeId, () => []);
     if (existing != null) {
       existing.name = name;
@@ -1196,6 +1528,7 @@ class AppRepository extends ChangeNotifier {
   }
 
   void deleteMenuItem(String storeId, String itemId) {
+    if (!_canManageStore(storeId)) return;
     final list = _menuItems[storeId];
     if (list != null) {
       list.removeWhere((i) => i.id == itemId);
@@ -1205,17 +1538,91 @@ class AppRepository extends ChangeNotifier {
   }
 
   void copyYesterdayMenu(String storeId) {
-    final list = _menuItems[storeId];
-    if (list != null) {
-      for (final item in list) {
-        item.stockRemaining = item.stockLimit;
-        item.isAvailable = true;
-        _persist(
-          _db.collection('menuItems').doc(item.id).set(_menuItemData(item)),
-        );
+    final targetDate = DateTime.now().add(const Duration(days: 1));
+    _copyMenuFromPreviousDay(storeId, targetDate);
+  }
+
+  Future<bool> copyMenuForDate(String storeId, DateTime targetDate) =>
+      _copyMenuFromPreviousDay(storeId, targetDate);
+
+  Future<bool> _copyMenuFromPreviousDay(
+    String storeId,
+    DateTime targetDate,
+  ) async {
+    if (!_canManageStore(storeId)) return false;
+    final previousDate = targetDate.subtract(const Duration(days: 1));
+    final sourceItems = itemsOnDate(storeId, previousDate);
+    if (sourceItems.isEmpty) return false;
+
+    final storeItems = _menuItems.putIfAbsent(storeId, () => []);
+    final targetKey = _menuDateKey(targetDate);
+    final targetItems = storeItems
+        .where(
+          (item) =>
+              item.menuDate != null &&
+              _menuDateKey(item.menuDate!) == targetKey,
+        )
+        .toList();
+    final copies = <MenuItem>[];
+    final batch = _db.batch();
+    for (final source in sourceItems) {
+      final sourceIdentity = source.replacesItemId ?? source.id;
+      MenuItem? existing;
+      for (final item in targetItems) {
+        if (item.replacesItemId == sourceIdentity ||
+            item.name.trim().toLowerCase() ==
+                source.name.trim().toLowerCase()) {
+          existing = item;
+          break;
+        }
       }
-      notifyListeners();
+      final target =
+          existing ??
+          MenuItem(
+            id: _db.collection('menuItems').doc().id,
+            storeId: storeId,
+            name: source.name,
+            price: source.price,
+            description: source.description,
+            stockLimit: source.stockLimit,
+            stockRemaining: source.stockLimit,
+            isAvailable: source.isAvailable,
+            photoData: source.photoData,
+            menuDate: DateTime(
+              targetDate.year,
+              targetDate.month,
+              targetDate.day,
+            ),
+            replacesItemId: sourceIdentity,
+          );
+      if (existing != null) {
+        target
+          ..name = source.name
+          ..price = source.price
+          ..description = source.description
+          ..stockLimit = source.stockLimit
+          ..stockRemaining = source.stockLimit
+          ..isAvailable = source.isAvailable
+          ..photoData = source.photoData
+          ..menuDate = DateTime(
+            targetDate.year,
+            targetDate.month,
+            targetDate.day,
+          )
+          ..replacesItemId = sourceIdentity;
+      }
+      batch.set(
+        _db.collection('menuItems').doc(target.id),
+        _menuItemData(target),
+      );
+      copies.add(target);
     }
+
+    await batch.commit();
+    storeItems.removeWhere((item) => copies.any((copy) => copy.id == item.id));
+    storeItems.addAll(copies);
+    notifyListeners();
+    return true;
   }
 
   void reportStore({
@@ -1223,6 +1630,7 @@ class AppRepository extends ChangeNotifier {
     required String reason,
     required String details,
   }) {
+    if (currentUser.role != AccountRole.customer) return;
     _reports.add(
       Report(
         id: 'rep_${DateTime.now().millisecondsSinceEpoch}',
@@ -1300,6 +1708,29 @@ class AppRepository extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> clearAllNotifications() async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) throw StateError('Sign in to clear your notifications.');
+
+    final collection = _db
+        .collection('users')
+        .doc(uid)
+        .collection('notifications');
+    while (true) {
+      final snapshot = await collection.limit(450).get();
+      if (snapshot.docs.isEmpty) break;
+      final batch = _db.batch();
+      for (final doc in snapshot.docs) {
+        batch.delete(doc.reference);
+      }
+      await batch.commit();
+      if (snapshot.docs.length < 450) break;
+    }
+
+    _notifications.clear();
+    notifyListeners();
+  }
+
   void updateProfile({required String name, required String phone}) {
     currentUser.name = name;
     currentUser.phone = phone;
@@ -1332,6 +1763,8 @@ Map<String, dynamic> _storeData(Store store) => {
   'acceptsCash': store.acceptsCash,
   'acceptsOnline': store.acceptsOnline,
   'reportCount': store.reportCount,
+  if (store.photoBase64 != null) 'photoBase64': store.photoBase64,
+  if (store.photoUrl != null) 'photoUrl': store.photoUrl,
   'updatedAt': FieldValue.serverTimestamp(),
 };
 
@@ -1351,11 +1784,14 @@ Store _storeFromData(String id, Map<String, dynamic> data) => Store(
   acceptsCash: data['acceptsCash'] as bool? ?? true,
   acceptsOnline: data['acceptsOnline'] as bool? ?? true,
   reportCount: data['reportCount'] as int? ?? 0,
+  photoBase64: data['photoBase64'] as String?,
+  photoUrl: data['photoUrl'] as String?,
 );
 
 Map<String, dynamic> _menuItemData(
   MenuItem item, {
   bool includeUpdatedAt = true,
+  bool includePhoto = true,
 }) => {
   'id': item.id,
   'storeId': item.storeId,
@@ -1365,6 +1801,9 @@ Map<String, dynamic> _menuItemData(
   'stockLimit': item.stockLimit,
   'stockRemaining': item.stockRemaining,
   'isAvailable': item.isAvailable,
+  if (item.menuDate != null) 'menuDate': _menuDateKey(item.menuDate!),
+  if (item.replacesItemId != null) 'replacesItemId': item.replacesItemId,
+  if (includePhoto && item.photoData != null) 'photoData': item.photoData,
   if (includeUpdatedAt) 'updatedAt': FieldValue.serverTimestamp(),
 };
 
@@ -1377,7 +1816,24 @@ MenuItem _menuItemFromData(String id, Map<String, dynamic> data) => MenuItem(
   stockLimit: data['stockLimit'] as int? ?? 0,
   stockRemaining: data['stockRemaining'] as int? ?? 0,
   isAvailable: data['isAvailable'] as bool? ?? true,
+  photoData: data['photoData'] as String?,
+  menuDate: _parseMenuDate(data['menuDate']),
+  replacesItemId: data['replacesItemId'] as String?,
 );
+
+String _menuDateKey(DateTime date) =>
+    '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+
+DateTime? _parseMenuDate(Object? raw) {
+  if (raw is Timestamp) {
+    return DateTime(raw.toDate().year, raw.toDate().month, raw.toDate().day);
+  }
+  if (raw is DateTime) {
+    return DateTime(raw.year, raw.month, raw.day);
+  }
+  if (raw is String) return DateTime.tryParse(raw);
+  return null;
+}
 
 Map<String, dynamic> _orderData(Order order) => {
   'orderNumber': order.orderNumber,
@@ -1389,11 +1845,16 @@ Map<String, dynamic> _orderData(Order order) => {
   'lines': {
     for (final line in order.lines)
       line.item.id: {
-        'item': _menuItemData(line.item, includeUpdatedAt: false),
+        'item': _menuItemData(
+          line.item,
+          includeUpdatedAt: false,
+          includePhoto: false,
+        ),
         'qty': line.qty,
       },
   },
   'pickupTime': order.pickupTime,
+  'pickupDate': _menuDateKey(order.pickupDate),
   'paymentMethod': order.paymentMethod.name,
   'note': order.note,
   'paid': order.paid,
@@ -1419,6 +1880,7 @@ Order _orderFromData(String id, Map<String, dynamic> data) {
     customerPhone: data['customerPhone'] as String? ?? '',
     lines: lines,
     pickupTime: data['pickupTime'] as String? ?? '',
+    pickupDate: _parseMenuDate(data['pickupDate']) ?? DateTime.now(),
     paymentMethod: PaymentMethod.values.firstWhere(
       (value) => value.name == data['paymentMethod'],
       orElse: () => PaymentMethod.cash,

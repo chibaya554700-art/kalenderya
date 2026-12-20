@@ -8,7 +8,16 @@ import '../services/app_repository.dart';
 class CartViewModel extends BaseViewModel {
   CartViewModel(super.repo);
 
-  static const pickupSlots = ['11:30 AM', '11:45 AM', '12:00 PM', '12:15 PM'];
+  static final pickupSlots = List.unmodifiable(
+    List.generate(45, (index) {
+      final totalMinutes = 7 * 60 + index * 15;
+      final hour24 = totalMinutes ~/ 60;
+      final minute = totalMinutes % 60;
+      final hour12 = hour24 % 12 == 0 ? 12 : hour24 % 12;
+      final period = hour24 < 12 ? 'AM' : 'PM';
+      return '$hour12:${minute.toString().padLeft(2, '0')} $period';
+    }),
+  );
 
   Store? store;
   final Map<String, CartLine> _lines = {};

@@ -14,7 +14,7 @@ class OrdersViewModel extends BaseViewModel {
 
   Order? byId(String id) => repo.orderById(id);
 
-  void cancel(Order o) => repo.cancelOrder(o, OrderStatus.cancelled);
+  Future<bool> cancel(Order o) => repo.cancelOrder(o);
   void payNow(Order o) => repo.markPaid(o);
 
   List<AppNotification> get notifications => repo.notifications;

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
@@ -12,8 +14,18 @@ String peso(num v) => '₱${v.toStringAsFixed(0)}';
 
 const _dayNames = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 const _months = [
-  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
 ];
 
 String dateLabel(DateTime d) {
@@ -25,22 +37,6 @@ void snack(BuildContext context, String message) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(message)));
-}
-
-/// Customer/Seller toggle used by both dashboards and the profile switch.
-void switchMode(BuildContext context, AppMode m) {
-  final auth = context.read<AuthViewModel>();
-  if (m == AppMode.seller) {
-    if (!auth.hasStore) {
-      context.push('/open-store');
-      return;
-    }
-    auth.setMode(m);
-    context.go('/seller');
-  } else {
-    auth.setMode(m);
-    context.go('/home');
-  }
 }
 
 // --------------------------------------------------------------- cards
@@ -70,7 +66,10 @@ class AppCard extends StatelessWidget {
         border: border,
         boxShadow: const [
           BoxShadow(
-              color: Color(0x0F1B1635), blurRadius: 10, offset: Offset(0, 3)),
+            color: Color(0x0F1B1635),
+            blurRadius: 10,
+            offset: Offset(0, 3),
+          ),
         ],
       ),
       child: Material(
@@ -104,8 +103,9 @@ class AppButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final shape =
-        RoundedRectangleBorder(borderRadius: BorderRadius.circular(26));
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(26),
+    );
     const textStyle = TextStyle(fontSize: 15, fontWeight: FontWeight.w700);
     final child = Row(
       mainAxisSize: MainAxisSize.min,
@@ -166,11 +166,14 @@ class Pill extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-      decoration:
-          BoxDecoration(color: bg, borderRadius: BorderRadius.circular(20)),
-      child: Text(text,
-          style:
-              TextStyle(color: fg, fontSize: 11, fontWeight: FontWeight.w700)),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(color: fg, fontSize: 11, fontWeight: FontWeight.w700),
+      ),
     );
   }
 }
@@ -190,8 +193,11 @@ class PortionBadge extends StatelessWidget {
       return const Pill('Sold out', bg: AppColors.redSoft, fg: AppColors.red);
     }
     if (left <= 5) {
-      return Pill('$left left',
-          bg: AppColors.calamansiSoft, fg: AppColors.calamansiText);
+      return Pill(
+        '$left left',
+        bg: AppColors.calamansiSoft,
+        fg: AppColors.calamansiText,
+      );
     }
     return Pill('$left left', bg: AppColors.greenSoft, fg: AppColors.green);
   }
@@ -206,14 +212,43 @@ class StatusPill extends StatelessWidget {
     final (bg, fg) = switch (status) {
       OrderStatus.pending => (AppColors.grayChip, AppColors.muted),
       OrderStatus.confirmed => (AppColors.ubeLight, AppColors.ube),
-      OrderStatus.preparing =>
-        (AppColors.calamansiSoft, AppColors.calamansiText),
+      OrderStatus.preparing => (
+        AppColors.calamansiSoft,
+        AppColors.calamansiText,
+      ),
       OrderStatus.ready => (AppColors.greenSoft, AppColors.green),
       OrderStatus.completed => (AppColors.greenSoft, AppColors.green),
       OrderStatus.cancelled => (AppColors.redSoft, AppColors.red),
       OrderStatus.declined => (AppColors.redSoft, AppColors.red),
     };
     return Pill(status.label, bg: bg, fg: fg);
+  }
+}
+
+class RatingLabel extends StatelessWidget {
+  const RatingLabel({super.key, required this.summary});
+
+  final RatingSummary? summary;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = summary;
+    if (value == null) return const SizedBox.shrink();
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Icon(
+          Icons.star_rounded,
+          size: 15,
+          color: AppColors.calamansiText,
+        ),
+        const SizedBox(width: 2),
+        Text(
+          '${value.average.toStringAsFixed(1)} (${value.count})',
+          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+        ),
+      ],
+    );
   }
 }
 
@@ -224,8 +259,11 @@ class PayTag extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (order.paid) {
-      return Pill('Paid · ${order.paymentMethod.shortLabel}',
-          bg: AppColors.greenSoft, fg: AppColors.green);
+      return Pill(
+        'Paid · ${order.paymentMethod.shortLabel}',
+        bg: AppColors.greenSoft,
+        fg: AppColors.green,
+      );
     }
     return Pill(
       order.paymentMethod.isOnline ? 'Awaiting payment' : 'Pay at pickup',
@@ -249,9 +287,138 @@ class FoodIcon extends StatelessWidget {
         color: AppColors.ubeLight,
         borderRadius: BorderRadius.circular(14),
       ),
-      child: Icon(Icons.rice_bowl_outlined,
-          size: size * 0.5, color: const Color(0xFF8E7BCB)),
+      child: Icon(
+        Icons.rice_bowl_outlined,
+        size: size * 0.5,
+        color: const Color(0xFF8E7BCB),
+      ),
     );
+  }
+}
+
+class MenuPhoto extends StatelessWidget {
+  const MenuPhoto({
+    super.key,
+    required this.data,
+    this.width = 60,
+    this.height = 60,
+    this.iconSize = 30,
+    this.borderRadius = 14,
+  });
+
+  final String? data;
+  final double width;
+  final double height;
+  final double iconSize;
+  final double borderRadius;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget placeholder() => Container(
+      width: width,
+      height: height,
+      color: AppColors.ubeLight,
+      alignment: Alignment.center,
+      child: Icon(
+        Icons.rice_bowl_outlined,
+        size: iconSize,
+        color: const Color(0xFF8E7BCB),
+      ),
+    );
+
+    final imageData = data;
+    return SizedBox(
+      width: width,
+      height: height,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(borderRadius),
+        child: imageData == null || imageData.isEmpty
+            ? placeholder()
+            : Image.memory(
+                base64Decode(imageData),
+                width: width,
+                height: height,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => placeholder(),
+              ),
+      ),
+    );
+  }
+}
+
+class StorePhoto extends StatelessWidget {
+  const StorePhoto({
+    super.key,
+    this.data,
+    this.url,
+    this.width = 60,
+    this.height = 60,
+    this.iconSize = 30,
+    this.borderRadius = 0,
+    this.placeholderIcon = Icons.rice_bowl_outlined,
+  });
+
+  final String? data;
+  final String? url;
+  final double width;
+  final double height;
+  final double iconSize;
+  final double borderRadius;
+  final IconData placeholderIcon;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget placeholder() => Container(
+      width: width,
+      height: height,
+      color: AppColors.ubeLight,
+      alignment: Alignment.center,
+      child: Icon(
+        placeholderIcon,
+        size: iconSize,
+        color: const Color(0xFF8E7BCB),
+      ),
+    );
+
+    final imageUrl = url;
+    if (imageUrl != null && imageUrl.isNotEmpty) {
+      return SizedBox(
+        width: width,
+        height: height,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(borderRadius),
+          child: Image.network(
+            imageUrl,
+            width: width,
+            height: height,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => placeholder(),
+          ),
+        ),
+      );
+    }
+
+    final imageData = data;
+    if (imageData == null || imageData.isEmpty) return placeholder();
+
+    try {
+      return SizedBox(
+        width: width,
+        height: height,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(borderRadius),
+          child: Image.memory(
+            base64Decode(imageData),
+            width: width,
+            height: height,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => placeholder(),
+          ),
+        ),
+      );
+    } on FormatException {
+      return placeholder();
+    }
   }
 }
 
@@ -289,16 +456,21 @@ class SectionHeader extends StatelessWidget {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(title,
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+        Text(
+          title,
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+        ),
         if (action != null)
           GestureDetector(
             onTap: onAction,
-            child: Text(action!,
-                style: const TextStyle(
-                    color: AppColors.ube,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13)),
+            child: Text(
+              action!,
+              style: const TextStyle(
+                color: AppColors.ube,
+                fontWeight: FontWeight.w700,
+                fontSize: 13,
+              ),
+            ),
           ),
       ],
     );
@@ -331,8 +503,11 @@ class QtyStepper extends StatelessWidget {
           color: Colors.white,
           border: Border.all(color: AppColors.line),
         ),
-        child: Icon(icon,
-            size: 16, color: enabled ? AppColors.ube : AppColors.line),
+        child: Icon(
+          icon,
+          size: 16,
+          color: enabled ? AppColors.ube : AppColors.line,
+        ),
       ),
     );
   }
@@ -346,9 +521,10 @@ class QtyStepper extends StatelessWidget {
         SizedBox(
           width: 34,
           child: Center(
-            child: Text('$qty',
-                style:
-                    const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+            child: Text(
+              '$qty',
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+            ),
           ),
         ),
         _btn(Icons.add, max == null || qty < max!, () => onChanged(qty + 1)),
@@ -395,65 +571,31 @@ class DayChips extends StatelessWidget {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text(i == 0 ? 'TODAY' : _dayNames[d.weekday - 1],
-                      style: TextStyle(
-                          fontSize: 9, fontWeight: FontWeight.w800, color: sub)),
-                  Text('${d.day}',
-                      style: TextStyle(
-                          fontSize: 22, fontWeight: FontWeight.w800, color: fg)),
-                  Text(_months[d.month - 1],
-                      style: TextStyle(fontSize: 10, color: sub)),
+                  Text(
+                    i == 0 ? 'TODAY' : _dayNames[d.weekday - 1],
+                    style: TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.w800,
+                      color: sub,
+                    ),
+                  ),
+                  Text(
+                    '${d.day}',
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      color: fg,
+                    ),
+                  ),
+                  Text(
+                    _months[d.month - 1],
+                    style: TextStyle(fontSize: 10, color: sub),
+                  ),
                 ],
               ),
             ),
           );
         },
-      ),
-    );
-  }
-}
-
-class ModeToggle extends StatelessWidget {
-  const ModeToggle({super.key, required this.mode, required this.onChanged});
-  final AppMode mode;
-  final ValueChanged<AppMode> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 46,
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: const Color(0x33FFFFFF),
-        borderRadius: BorderRadius.circular(24),
-      ),
-      child: Row(
-        children: [
-          for (final m in AppMode.values)
-            Expanded(
-              child: GestureDetector(
-                onTap: () => onChanged(m),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: m == mode ? Colors.white : Colors.transparent,
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    m == AppMode.customer ? 'Customer' : 'Seller',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 13,
-                      color: m == mode
-                          ? AppColors.ube
-                          : const Color(0xB3FFFFFF),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
       ),
     );
   }
@@ -478,8 +620,13 @@ class HeaderActions extends StatelessWidget {
                 width: 40,
                 height: 40,
                 decoration: const BoxDecoration(
-                    shape: BoxShape.circle, color: Color(0x33FFFFFF)),
-                child: const Icon(Icons.notifications_none, color: Colors.white),
+                  shape: BoxShape.circle,
+                  color: Color(0x33FFFFFF),
+                ),
+                child: const Icon(
+                  Icons.notifications_none,
+                  color: Colors.white,
+                ),
               ),
               if (unread > 0)
                 Positioned(
@@ -489,7 +636,9 @@ class HeaderActions extends StatelessWidget {
                     width: 9,
                     height: 9,
                     decoration: const BoxDecoration(
-                        color: AppColors.red, shape: BoxShape.circle),
+                      color: AppColors.red,
+                      shape: BoxShape.circle,
+                    ),
                   ),
                 ),
             ],
@@ -497,14 +646,19 @@ class HeaderActions extends StatelessWidget {
         ),
         const SizedBox(width: 8),
         GestureDetector(
-          onTap: () => context
-              .go(auth.mode == AppMode.seller ? '/seller/store' : '/profile'),
+          onTap: () => context.go(
+            auth.role == AccountRole.seller ? '/seller/store' : '/profile',
+          ),
           child: CircleAvatar(
             radius: 20,
             backgroundColor: AppColors.calamansi,
-            child: Text(auth.initials,
-                style: const TextStyle(
-                    color: AppColors.ink, fontWeight: FontWeight.w800)),
+            child: Text(
+              auth.initials,
+              style: const TextStyle(
+                color: AppColors.ink,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
           ),
         ),
       ],
@@ -521,7 +675,11 @@ class PurpleHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: EdgeInsets.fromLTRB(
-          24, MediaQuery.of(context).padding.top + 16, 24, 24),
+        24,
+        MediaQuery.of(context).padding.top + 16,
+        24,
+        24,
+      ),
       decoration: const BoxDecoration(
         color: AppColors.ube,
         borderRadius: BorderRadius.vertical(bottom: Radius.circular(32)),
@@ -536,13 +694,14 @@ class ScreenTitle extends StatelessWidget {
   final String text;
 
   @override
-  Widget build(BuildContext context) => Text(text,
-      style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800));
+  Widget build(BuildContext context) => Text(
+    text,
+    style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+  );
 }
 
 // ---------------------------------------------------- Screen 27 dialog
-Future<void> showStockChangedDialog(
-    BuildContext context, List<String> names) {
+Future<void> showStockChangedDialog(BuildContext context, List<String> names) {
   return showDialog<void>(
     context: context,
     builder: (ctx) => AlertDialog(
@@ -553,9 +712,11 @@ Future<void> showStockChangedDialog(
         backgroundColor: AppColors.calamansiSoft,
         child: Icon(Icons.info_outline, color: AppColors.calamansiText),
       ),
-      title: const Text('Some items just sold out',
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+      title: const Text(
+        'Some items just sold out',
+        textAlign: TextAlign.center,
+        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+      ),
       content: Text(
         '${names.join(', ')} ${names.length == 1 ? 'is' : 'are'} no longer available. We updated your cart. Please review it.',
         textAlign: TextAlign.center,
@@ -564,10 +725,13 @@ Future<void> showStockChangedDialog(
       actionsAlignment: MainAxisAlignment.center,
       actionsOverflowDirection: VerticalDirection.down,
       actions: [
-        AppButton('Review my cart', onPressed: () {
-          Navigator.of(ctx).pop();
-          context.go('/cart');
-        }),
+        AppButton(
+          'Review my cart',
+          onPressed: () {
+            Navigator.of(ctx).pop();
+            context.go('/cart');
+          },
+        ),
         TextButton(
           onPressed: () {
             Navigator.of(ctx).pop();
@@ -589,13 +753,13 @@ class _Bone extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        height: h,
-        width: w,
-        decoration: BoxDecoration(
-          color: const Color(0xFFE9E5F3),
-          borderRadius: BorderRadius.circular(r),
-        ),
-      );
+    height: h,
+    width: w,
+    decoration: BoxDecoration(
+      color: const Color(0xFFE9E5F3),
+      borderRadius: BorderRadius.circular(r),
+    ),
+  );
 }
 
 class SkeletonView extends StatelessWidget {
@@ -612,18 +776,22 @@ class SkeletonView extends StatelessWidget {
         const SizedBox(height: 16),
         const _Bone(h: 48, r: 24),
         const SizedBox(height: 14),
-        const Row(children: [
-          _Bone(h: 32, w: 60, r: 16),
-          SizedBox(width: 8),
-          _Bone(h: 32, w: 60, r: 16),
-          SizedBox(width: 8),
-          _Bone(h: 32, w: 60, r: 16),
-        ]),
+        const Row(
+          children: [
+            _Bone(h: 32, w: 60, r: 16),
+            SizedBox(width: 8),
+            _Bone(h: 32, w: 60, r: 16),
+            SizedBox(width: 8),
+            _Bone(h: 32, w: 60, r: 16),
+          ],
+        ),
         const SizedBox(height: 18),
         Wrap(
           spacing: 12,
           runSpacing: 12,
-          children: [for (var i = 0; i < 4; i++) _Bone(h: 170, w: cardW, r: 18)],
+          children: [
+            for (var i = 0; i < 4; i++) _Bone(h: 170, w: cardW, r: 18),
+          ],
         ),
       ],
     );

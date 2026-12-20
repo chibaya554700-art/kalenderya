@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-enum AppMode { customer, seller }
+enum AccountRole { customer, seller }
 
 enum PaymentMethod { gcash, maya, cash }
 
@@ -11,29 +11,29 @@ enum OrderStatus {
   ready,
   completed,
   cancelled,
-  declined
+  declined,
 }
 
 extension PaymentMethodX on PaymentMethod {
   String get label => switch (this) {
-        PaymentMethod.gcash => 'GCash',
-        PaymentMethod.maya => 'Maya',
-        PaymentMethod.cash => 'Cash on pickup',
-      };
+    PaymentMethod.gcash => 'GCash',
+    PaymentMethod.maya => 'Maya',
+    PaymentMethod.cash => 'Cash on pickup',
+  };
   String get shortLabel => this == PaymentMethod.cash ? 'Cash' : label;
   bool get isOnline => this != PaymentMethod.cash;
 }
 
 extension OrderStatusX on OrderStatus {
   String get label => switch (this) {
-        OrderStatus.pending => 'Pending',
-        OrderStatus.confirmed => 'Confirmed',
-        OrderStatus.preparing => 'Preparing',
-        OrderStatus.ready => 'Ready for pickup',
-        OrderStatus.completed => 'Completed',
-        OrderStatus.cancelled => 'Cancelled',
-        OrderStatus.declined => 'Declined',
-      };
+    OrderStatus.pending => 'Pending',
+    OrderStatus.confirmed => 'Confirmed',
+    OrderStatus.preparing => 'Preparing',
+    OrderStatus.ready => 'Ready for pickup',
+    OrderStatus.completed => 'Completed',
+    OrderStatus.cancelled => 'Cancelled',
+    OrderStatus.declined => 'Declined',
+  };
 
   /// Pending, Confirmed, Preparing, Ready
   bool get isActive => index <= OrderStatus.ready.index;
@@ -45,12 +45,39 @@ String formatTime(TimeOfDay t) {
   return '$h:$m ${t.period == DayPeriod.am ? 'AM' : 'PM'}';
 }
 
+String formatPickupDate(DateTime? date, {DateTime? today}) {
+  final value = date ?? today ?? DateTime.now();
+  final current = today ?? DateTime.now();
+  if (value.year == current.year &&
+      value.month == current.month &&
+      value.day == current.day) {
+    return 'today';
+  }
+  const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  return '${weekdays[value.weekday - 1]}, ${months[value.month - 1]} ${value.day}';
+}
+
 class AppUser {
   AppUser({
     required this.id,
     required this.name,
     required this.phone,
     required this.email,
+    this.role = AccountRole.customer,
     this.storeId,
   });
 
@@ -58,6 +85,7 @@ class AppUser {
   String name;
   String phone;
   String email;
+  final AccountRole role;
   String? storeId;
 
   bool get hasStore => storeId != null;
@@ -77,6 +105,8 @@ class Store {
     this.acceptsCash = true,
     this.acceptsOnline = true,
     this.reportCount = 0,
+    this.photoBase64,
+    this.photoUrl,
   });
 
   final String id;
@@ -91,6 +121,8 @@ class Store {
   bool acceptsCash;
   bool acceptsOnline;
   int reportCount;
+  String? photoBase64;
+  String? photoUrl;
 
   String get cutoffLabel => formatTime(cutoff);
 }
@@ -105,6 +137,9 @@ class MenuItem {
     required this.stockLimit,
     required this.stockRemaining,
     this.isAvailable = true,
+    this.photoData,
+    this.menuDate,
+    this.replacesItemId,
   });
 
   final String id;
@@ -115,6 +150,16 @@ class MenuItem {
   int stockLimit;
   int stockRemaining;
   bool isAvailable;
+
+  /// Photo stored as a base64 string (no Firebase Storage needed).
+  String? photoData;
+
+  /// Local calendar day this menu entry belongs to. Legacy entries without a
+  /// date remain available every day until a dated entry overrides them.
+  DateTime? menuDate;
+
+  /// Stable identity of an undated menu entry replaced by this dated copy.
+  String? replacesItemId;
 
   int get left => isAvailable ? stockRemaining : 0;
   bool get soldOut => left <= 0;
@@ -141,10 +186,15 @@ class Order {
     required this.lines,
     required this.pickupTime,
     required this.paymentMethod,
+    DateTime? pickupDate,
     this.note = '',
     this.paid = false,
     this.status = OrderStatus.pending,
-  });
+  }) : pickupDate = DateTime(
+         (pickupDate ?? DateTime.now()).year,
+         (pickupDate ?? DateTime.now()).month,
+         (pickupDate ?? DateTime.now()).day,
+       );
 
   final String id;
   final String orderNumber;
@@ -156,6 +206,7 @@ class Order {
   final List<CartLine> lines;
   final String pickupTime;
   final PaymentMethod paymentMethod;
+  final DateTime pickupDate;
   final String note;
   bool paid;
   OrderStatus status;
@@ -164,6 +215,29 @@ class Order {
   int get itemCount => lines.fold(0, (sum, l) => sum + l.qty);
   String get itemsSummary =>
       lines.map((l) => '${l.qty}× ${l.item.name}').join(', ');
+}
+
+class OrderRating {
+  const OrderRating({
+    required this.orderId,
+    required this.storeId,
+    required this.subjectType,
+    required this.subjectId,
+    required this.rating,
+  });
+
+  final String orderId;
+  final String storeId;
+  final String subjectType;
+  final String subjectId;
+  final int rating;
+}
+
+class RatingSummary {
+  const RatingSummary({required this.average, required this.count});
+
+  final double average;
+  final int count;
 }
 
 class AppNotification {

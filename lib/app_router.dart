@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/theme.dart';
+import 'models/models.dart';
+import 'services/app_repository.dart';
 import 'views/screens/auth_screens.dart';
 import 'views/screens/browse_screens.dart';
 import 'views/screens/order_screens.dart';
@@ -231,37 +233,80 @@ class _NavItem extends StatelessWidget {
   }
 }
 
-final GlobalKey<NavigatorState> _rootNavigatorKey =
-    GlobalKey<NavigatorState>(debugLabel: 'root');
-final GlobalKey<NavigatorState> _customerShellKey =
-    GlobalKey<NavigatorState>(debugLabel: 'customerShell');
-final GlobalKey<NavigatorState> _sellerShellKey =
-    GlobalKey<NavigatorState>(debugLabel: 'sellerShell');
+final GlobalKey<NavigatorState> _rootNavigatorKey = GlobalKey<NavigatorState>(
+  debugLabel: 'root',
+);
+final GlobalKey<NavigatorState> _customerShellKey = GlobalKey<NavigatorState>(
+  debugLabel: 'customerShell',
+);
+final GlobalKey<NavigatorState> _sellerShellKey = GlobalKey<NavigatorState>(
+  debugLabel: 'sellerShell',
+);
 
-final GoRouter appRouter = GoRouter(
+GoRouter buildAppRouter(AppRepository repo) => GoRouter(
   navigatorKey: _rootNavigatorKey,
   initialLocation: '/splash',
+  refreshListenable: repo,
+  redirect: (context, state) {
+    final path = state.uri.path;
+    final publicRoute = const [
+      '/splash',
+      '/welcome',
+      '/signup',
+      '/login',
+      '/forgot',
+    ].contains(path);
+
+    if (!repo.authStateReady) return null;
+    if (!repo.isSignedIn) return publicRoute ? null : '/login';
+    if (!repo.userProfileReady) return path == '/splash' ? null : '/splash';
+
+    final user = repo.user;
+    final seller = user.role == AccountRole.seller;
+    // Keep the existing splash and welcome flow available even when an
+    // account is already signed in. Login then routes to that account's shell.
+    if (publicRoute) return null;
+    if (path == '/notifications') return null;
+
+    final customerRoute = const [
+      '/home',
+      '/browse',
+      '/orders',
+      '/profile',
+      '/store',
+      '/item',
+      '/cart',
+      '/checkout',
+      '/payment',
+      '/placed',
+      '/track',
+      '/report',
+    ].any((prefix) => path == prefix || path.startsWith('$prefix/'));
+    final sellerRoute = path == '/open-store' || path.startsWith('/seller');
+
+    if (seller) {
+      if (user.storeId == null) {
+        return path == '/open-store' ? null : '/open-store';
+      }
+      if (path == '/open-store') return '/seller';
+      if (customerRoute) return '/seller';
+    } else if (sellerRoute) {
+      return '/home';
+    }
+    return null;
+  },
   routes: [
     // 01 Splash
-    GoRoute(
-      path: '/splash',
-      builder: (context, state) => const SplashScreen(),
-    ),
+    GoRoute(path: '/splash', builder: (context, state) => const SplashScreen()),
     // 02 Welcome
     GoRoute(
       path: '/welcome',
       builder: (context, state) => const WelcomeScreen(),
     ),
     // 03 Sign up
-    GoRoute(
-      path: '/signup',
-      builder: (context, state) => const SignUpScreen(),
-    ),
+    GoRoute(path: '/signup', builder: (context, state) => const SignUpScreen()),
     // 04 Log in
-    GoRoute(
-      path: '/login',
-      builder: (context, state) => const LoginScreen(),
-    ),
+    GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
     // 05 Forgot password
     GoRoute(
       path: '/forgot',
@@ -273,10 +318,7 @@ final GoRouter appRouter = GoRouter(
       navigatorKey: _customerShellKey,
       builder: (context, state, child) => CustomerShell(child: child),
       routes: [
-        GoRoute(
-          path: '/home',
-          builder: (context, state) => const HomeScreen(),
-        ),
+        GoRoute(path: '/home', builder: (context, state) => const HomeScreen()),
         GoRoute(
           path: '/browse',
           builder: (context, state) => const BrowseScreen(),
@@ -374,9 +416,8 @@ final GoRouter appRouter = GoRouter(
     GoRoute(
       path: '/seller/item',
       parentNavigatorKey: _rootNavigatorKey,
-      builder: (context, state) => AddEditItemScreen(
-        itemId: state.uri.queryParameters['id'],
-      ),
+      builder: (context, state) =>
+          AddEditItemScreen(itemId: state.uri.queryParameters['id']),
     ),
     GoRoute(
       path: '/seller/order/:orderId',

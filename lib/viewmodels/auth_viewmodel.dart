@@ -4,11 +4,11 @@ import '../models/models.dart';
 class AuthViewModel extends BaseViewModel {
   AuthViewModel(super.repo);
 
-  AppMode mode = AppMode.customer;
   bool busy = false;
   String? error;
 
   AppUser? get user => repo.user;
+  AccountRole get role => user?.role ?? AccountRole.customer;
   bool get hasStore => user?.hasStore ?? false;
 
   String get firstName {
@@ -33,7 +33,6 @@ class AuthViewModel extends BaseViewModel {
     notifyListeners();
     error = await repo.signIn(email.trim(), password);
     busy = false;
-    mode = AppMode.customer;
     notifyListeners();
     return error == null;
   }
@@ -43,18 +42,23 @@ class AuthViewModel extends BaseViewModel {
     String phone,
     String email,
     String password,
+    AccountRole role,
   ) async {
     busy = true;
     error = null;
     notifyListeners();
-    error = await repo.signUp(
-      name.trim(),
-      phone.trim(),
-      email.trim(),
-      password,
-    );
+    try {
+      error = await repo.signUp(
+        name.trim(),
+        phone.trim(),
+        email.trim(),
+        password,
+        role,
+      );
+    } catch (e) {
+      error = 'Could not create your account. Please try again.';
+    }
     busy = false;
-    if (error == null) mode = AppMode.customer;
     notifyListeners();
     return error == null;
   }
@@ -67,37 +71,32 @@ class AuthViewModel extends BaseViewModel {
     notifyListeners();
   }
 
-  void setMode(AppMode m) {
-    mode = m;
-    notifyListeners();
-  }
-
-  Future<void> logout() async {
-    await repo.signOut();
-    mode = AppMode.customer;
+  void logout() {
+    repo.signOut();
     notifyListeners();
   }
 
   void updateProfile(String name, String phone) =>
       repo.updateProfile(name: name.trim(), phone: phone.trim());
 
-  void openStore({
+  Future<void> openStore({
     required String name,
     required String category,
     required String location,
     required String description,
     required bool cash,
     required bool online,
-  }) {
-    repo.createStore(
+    String? photoUrl,
+  }) async {
+    await repo.createStore(
       name: name.trim(),
       category: category,
       location: location.trim(),
       description: description.trim(),
       acceptsCash: cash,
       acceptsOnline: online,
+      photoUrl: photoUrl,
     );
-    mode = AppMode.seller;
     notifyListeners();
   }
 }

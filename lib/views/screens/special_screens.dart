@@ -33,16 +33,16 @@ class _ReportStoreScreenState extends State<ReportStoreScreen> {
     super.dispose();
   }
   
-
-  void _submit(BuildContext context, String storeName) {
-    context.read<AppRepository>().reportStore(
-          storeId: widget.storeId,
-          reason: _reason,
-          details: _details.text.trim(),
-        );
-    snack(context, 'Report sent for $storeName. Thank you for keeping Kalenderya safe.');
-    context.pop();
-  }
+      void _submit(BuildContext context, String storeName) {
+        context.read<AppRepository>().reportStore(
+              storeId: widget.storeId,
+              reason: _reason,
+              details: _details.text.trim(),
+            );
+        snack(context,
+            'Report sent for $storeName. Thank you for keeping Kalenderya safe.');
+        context.pop();
+      }
 
   @override
   Widget build(BuildContext context) {

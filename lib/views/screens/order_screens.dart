@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
@@ -80,10 +82,27 @@ class CartScreen extends StatelessWidget {
                                   ),
                                 ),
                                 Text(
+                                  store.pickupLocation.trim().isEmpty
+                                      ? 'Pickup location not provided'
+                                      : 'Location: ${store.pickupLocation}',
+                                  style: const TextStyle(
+                                    color: AppColors.muted,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                                Text(
                                   'Pickup only · Order until ${store.cutoffLabel}',
                                   style: const TextStyle(
                                     color: AppColors.muted,
                                     fontSize: 11,
+                                  ),
+                                ),
+                                Text(
+                                  'Pickup date: ${formatPickupDate(cart.pickupDate)}',
+                                  style: const TextStyle(
+                                    color: AppColors.ube,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
                                   ),
                                 ),
                               ],
@@ -101,7 +120,11 @@ class CartScreen extends StatelessWidget {
                               context.push('/item/${store.id}/${line.item.id}'),
                           child: Row(
                             children: [
-                              const FoodIcon(size: 54),
+                              MenuPhoto(
+                                data: line.item.photoData,
+                                width: 54,
+                                height: 54,
+                              ),
                               const SizedBox(width: 12),
                               Expanded(
                                 child: Column(
@@ -255,11 +278,36 @@ class CartScreen extends StatelessWidget {
 }
 
 // ------------------------------------------------------- 11 Checkout
-class CheckoutScreen extends StatelessWidget {
+class CheckoutScreen extends StatefulWidget {
   const CheckoutScreen({super.key});
+
+  @override
+  State<CheckoutScreen> createState() => _CheckoutScreenState();
+}
+
+class _CheckoutScreenState extends State<CheckoutScreen> {
+  Timer? _pickupRefreshTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<CartViewModel>().refreshPickupSchedule();
+    });
+    _pickupRefreshTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) context.read<CartViewModel>().refreshPickupSchedule();
+    });
+  }
+
+  @override
+  void dispose() {
+    _pickupRefreshTimer?.cancel();
+    super.dispose();
+  }
 
   Future<void> _place(BuildContext context) async {
     final cart = context.read<CartViewModel>();
+    if (cart.isPlacingOrder || cart.pickupTime == null) return;
     try {
       final order = await cart.placeOrder();
       if (!context.mounted) return;
@@ -312,6 +360,7 @@ class CheckoutScreen extends StatelessWidget {
     }
 
     final pay = cart.payment;
+    final pickupPeriod = cart.selectedPickupPeriod;
     return Scaffold(
       body: SafeArea(
         child: Column(
@@ -379,6 +428,15 @@ class CheckoutScreen extends StatelessWidget {
                                   fontWeight: FontWeight.w800,
                                 ),
                               ),
+                              Text(
+                                store.pickupLocation.trim().isEmpty
+                                    ? 'Pickup location not provided'
+                                    : 'Location: ${store.pickupLocation}',
+                                style: const TextStyle(
+                                  color: AppColors.muted,
+                                  fontSize: 11,
+                                ),
+                              ),
                               const Text(
                                 'Show your order number at the counter',
                                 style: TextStyle(
@@ -402,33 +460,130 @@ class CheckoutScreen extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final t in CartViewModel.pickupSlots)
-                        ChoiceChip(
-                          label: Text(t),
-                          selected: cart.pickupTime == t,
-                          showCheckmark: false,
-                          selectedColor: AppColors.ube,
-                          backgroundColor: Colors.white,
-                          side: BorderSide(
-                            color: cart.pickupTime == t
+                  if (!cart.hasAvailablePickupSlots)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: AppColors.ubeLight,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: const Column(
+                        children: [
+                          Icon(
+                            Icons.schedule_outlined,
+                            color: AppColors.ube,
+                            size: 24,
+                          ),
+                          SizedBox(height: 6),
+                          Text(
+                            'No pickup times remain today. Please come back tomorrow.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: AppColors.muted,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else ...[
+                    SegmentedButton<PickupPeriod>(
+                      segments: [
+                        for (final period in PickupPeriod.values)
+                          ButtonSegment<PickupPeriod>(
+                            value: period,
+                            label: Text(period.label),
+                            enabled: cart.availableSlotsFor(period).isNotEmpty,
+                          ),
+                      ],
+                      selected: pickupPeriod == null
+                          ? <PickupPeriod>{}
+                          : {pickupPeriod},
+                      emptySelectionAllowed: true,
+                      showSelectedIcon: false,
+                      onSelectionChanged: (selection) {
+                        if (selection.isNotEmpty) {
+                          cart.setPickupPeriod(selection.first);
+                        }
+                      },
+                      style: ButtonStyle(
+                        backgroundColor: WidgetStateProperty.resolveWith(
+                          (states) => states.contains(WidgetState.selected)
+                              ? AppColors.ube
+                              : Colors.white,
+                        ),
+                        foregroundColor: WidgetStateProperty.resolveWith((
+                          states,
+                        ) {
+                          if (states.contains(WidgetState.selected)) {
+                            return Colors.white;
+                          }
+                          if (states.contains(WidgetState.disabled)) {
+                            return AppColors.muted;
+                          }
+                          return AppColors.ink;
+                        }),
+                        side: WidgetStateProperty.resolveWith(
+                          (states) => BorderSide(
+                            color: states.contains(WidgetState.selected)
                                 ? AppColors.ube
                                 : AppColors.line,
                           ),
-                          labelStyle: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 12,
-                            color: cart.pickupTime == t
-                                ? Colors.white
-                                : AppColors.ink,
-                          ),
-                          onSelected: (_) => cart.setPickup(t),
                         ),
-                    ],
-                  ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    if (pickupPeriod != null)
+                      GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 3,
+                              mainAxisSpacing: 8,
+                              crossAxisSpacing: 8,
+                              mainAxisExtent: 42,
+                            ),
+                        itemCount: cart.slotsFor(pickupPeriod).length,
+                        itemBuilder: (_, index) {
+                          final slot = cart.slotsFor(pickupPeriod)[index];
+                          final selected = cart.pickupTime == slot.label;
+                          return SizedBox(
+                            width: double.infinity,
+                            child: ChoiceChip(
+                              label: Text(slot.label),
+                              selected: selected,
+                              showCheckmark: true,
+                              checkmarkColor: Colors.white,
+                              selectedColor: AppColors.ube,
+                              disabledColor: AppColors.grayChip,
+                              backgroundColor: Colors.white,
+                              side: BorderSide(
+                                color: selected
+                                    ? AppColors.ube
+                                    : slot.isAvailable
+                                    ? AppColors.line
+                                    : AppColors.grayChip,
+                              ),
+                              labelStyle: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12,
+                                color: selected
+                                    ? Colors.white
+                                    : slot.isAvailable
+                                    ? AppColors.ink
+                                    : AppColors.muted,
+                              ),
+                              onSelected:
+                                  slot.isAvailable && !cart.isPlacingOrder
+                                  ? (_) => cart.setPickupSlot(slot)
+                                  : null,
+                            ),
+                          );
+                        },
+                      ),
+                  ],
                   const SizedBox(height: 18),
                   const Text(
                     'PAYMENT METHOD',
@@ -477,7 +632,7 @@ class CheckoutScreen extends StatelessWidget {
                       children: [
                         _row('Items (${cart.count})', peso(cart.total)),
                         const SizedBox(height: 6),
-                        _row('Pickup time', cart.pickupTime),
+                        _row('Pickup time', cart.pickupTime ?? 'Not selected'),
                         const Divider(height: 22),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -509,6 +664,19 @@ class CheckoutScreen extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
               child: Column(
                 children: [
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      cart.pickupTime == null
+                          ? 'Select a pickup time to continue'
+                          : 'Pickup at ${cart.pickupTime} ${formatPickupDate(cart.pickupDate)}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.ink,
+                      ),
+                    ),
+                  ),
                   if (pay.isOnline)
                     const Padding(
                       padding: EdgeInsets.only(bottom: 8),
@@ -517,7 +685,45 @@ class CheckoutScreen extends StatelessWidget {
                         style: TextStyle(fontSize: 11, color: AppColors.muted),
                       ),
                     ),
-                  AppButton(cart.buttonLabel, onPressed: () => _place(context)),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 52,
+                    child: FilledButton(
+                      onPressed: cart.isPlacingOrder || cart.pickupTime == null
+                          ? null
+                          : () => _place(context),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppColors.ube,
+                        foregroundColor: Colors.white,
+                        disabledBackgroundColor: const Color(0xFFD9D3EA),
+                        disabledForegroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(26),
+                        ),
+                        textStyle: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      child: cart.isPlacingOrder
+                          ? const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                SizedBox(width: 10),
+                                Text('Placing order...'),
+                              ],
+                            )
+                          : Text(cart.buttonLabel),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -622,12 +828,21 @@ class PaymentScreen extends StatelessWidget {
   const PaymentScreen({super.key, required this.orderId});
   final String orderId;
 
-  void _cancel(BuildContext context, Order order) {
+  Future<void> _cancel(BuildContext context, Order order) async {
     final cart = context.read<CartViewModel>();
     final orders = context.read<OrdersViewModel>();
     final messenger = ScaffoldMessenger.of(context);
     cart.reorder(order); // keep the cart so the customer can try again
-    orders.cancel(order); // returns the portions to stock
+    final cancelled = await orders.cancel(order);
+    if (!context.mounted) return;
+    if (!cancelled) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Could not cancel the order. Please try again.'),
+        ),
+      );
+      return;
+    }
     context.pop();
     messenger.showSnackBar(
       const SnackBar(
@@ -1006,7 +1221,7 @@ class _OrderCard extends StatelessWidget {
               const Icon(Icons.access_time, size: 14, color: AppColors.ube),
               const SizedBox(width: 4),
               Text(
-                'Pickup ${order.pickupTime}',
+                'Pickup ${formatPickupDate(order.pickupDate)} · ${order.pickupTime}',
                 style: const TextStyle(
                   fontWeight: FontWeight.w700,
                   fontSize: 12,
@@ -1116,9 +1331,7 @@ class OrderTrackingScreen extends StatelessWidget {
         order.status == OrderStatus.cancelled ||
         order.status == OrderStatus.declined;
     final current = order.status.index.clamp(0, 4);
-    final canCancel =
-        order.status == OrderStatus.pending ||
-        order.status == OrderStatus.confirmed;
+    final canCancel = order.status == OrderStatus.pending;
 
     return Scaffold(
       body: SafeArea(
@@ -1140,7 +1353,7 @@ class OrderTrackingScreen extends StatelessWidget {
                       StatusPill(order.status),
                       const SizedBox(width: 8),
                       Text(
-                        'Pickup ${order.pickupTime}',
+                        'Pickup ${formatPickupDate(order.pickupDate)} · ${order.pickupTime}',
                         style: const TextStyle(
                           color: AppColors.muted,
                           fontSize: 12,
@@ -1239,6 +1452,10 @@ class OrderTrackingScreen extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (order.status == OrderStatus.completed) ...[
+                    const SizedBox(height: 14),
+                    _OrderRatingCard(order: order),
+                  ],
                 ],
               ),
             ),
@@ -1279,7 +1496,19 @@ class OrderTrackingScreen extends StatelessWidget {
                             ],
                           ),
                         );
-                        if (ok == true) vm.cancel(order);
+                        if (ok == true) {
+                          final cancelled = await vm.cancel(order);
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                cancelled
+                                    ? 'Order cancelled. Portions returned to stock.'
+                                    : 'Could not cancel the order. Please try again.',
+                              ),
+                            ),
+                          );
+                        }
                       },
                     ),
                   ],
@@ -1288,6 +1517,144 @@ class OrderTrackingScreen extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _OrderRatingCard extends StatefulWidget {
+  const _OrderRatingCard({required this.order});
+
+  final Order order;
+
+  @override
+  State<_OrderRatingCard> createState() => _OrderRatingCardState();
+}
+
+class _OrderRatingCardState extends State<_OrderRatingCard> {
+  int? _storeRating;
+  final Map<String, int> _itemRatings = {};
+  bool _saving = false;
+
+  Widget _ratingInput(String label, int? value, ValueChanged<int> onChanged) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+          Row(
+            children: List.generate(
+              5,
+              (index) => IconButton(
+                onPressed: _saving ? null : () => onChanged(index + 1),
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints.tightFor(
+                  width: 36,
+                  height: 36,
+                ),
+                icon: Icon(
+                  index < (value ?? 0)
+                      ? Icons.star_rounded
+                      : Icons.star_outline_rounded,
+                  color: AppColors.calamansiText,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _submit(OrdersViewModel vm) async {
+    if (_storeRating == null ||
+        widget.order.lines.any(
+          (line) => !_itemRatings.containsKey(line.item.id),
+        )) {
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await vm.submitRatings(
+        widget.order,
+        storeRating: _storeRating!,
+        itemRatings: _itemRatings,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Thanks for rating your order!')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not submit ratings: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vm = context.watch<OrdersViewModel>();
+    final items = <String, MenuItem>{
+      for (final line in widget.order.lines) line.item.id: line.item,
+    };
+    final alreadyRated = vm.hasRating(
+      widget.order,
+      'store',
+      widget.order.storeId,
+    );
+
+    return AppCard(
+      child: alreadyRated
+          ? const Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Thanks for your feedback!',
+                  style: TextStyle(fontWeight: FontWeight.w800),
+                ),
+                SizedBox(height: 4),
+                Text(
+                  'You rated this store and its menu items.',
+                  style: TextStyle(color: AppColors.muted, fontSize: 12),
+                ),
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Rate your order',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                ),
+                _ratingInput(
+                  'Store · ${widget.order.storeName}',
+                  _storeRating,
+                  (rating) => setState(() => _storeRating = rating),
+                ),
+                for (final item in items.values)
+                  _ratingInput(
+                    item.name,
+                    _itemRatings[item.id],
+                    (rating) => setState(() => _itemRatings[item.id] = rating),
+                  ),
+                const SizedBox(height: 10),
+                AppButton(
+                  _saving ? 'Submitting ratings...' : 'Submit ratings',
+                  onPressed:
+                      _saving ||
+                          _storeRating == null ||
+                          items.keys.any((id) => !_itemRatings.containsKey(id))
+                      ? null
+                      : () => _submit(vm),
+                ),
+              ],
+            ),
     );
   }
 }
@@ -1312,9 +1679,66 @@ class NotificationsScreen extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const CircleBack(),
-                  TextButton(
-                    onPressed: vm.markAllRead,
-                    child: const Text('Mark all read'),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextButton(
+                        onPressed: vm.markAllRead,
+                        child: const Text('Mark all read'),
+                      ),
+                      TextButton(
+                        onPressed: list.isEmpty
+                            ? null
+                            : () async {
+                                final confirmed = await showDialog<bool>(
+                                  context: context,
+                                  builder: (dialogContext) => AlertDialog(
+                                    backgroundColor: Colors.white,
+                                    title: const Text(
+                                      'Clear all notifications?',
+                                    ),
+                                    content: const Text(
+                                      'This will remove your notifications. Your orders will not be deleted.',
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () =>
+                                            Navigator.pop(dialogContext, false),
+                                        child: const Text('Keep notifications'),
+                                      ),
+                                      FilledButton(
+                                        onPressed: () =>
+                                            Navigator.pop(dialogContext, true),
+                                        child: const Text('Clear all'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (confirmed != true) return;
+                                try {
+                                  await vm.clearAllNotifications();
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text('Notifications cleared.'),
+                                      ),
+                                    );
+                                  }
+                                } catch (error) {
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'Could not clear notifications: $error',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                }
+                              },
+                        child: const Text('Clear all'),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -1357,7 +1781,14 @@ class NotificationsScreen extends StatelessWidget {
                             onTap: () {
                               vm.markRead(n);
                               if (n.orderId != null) {
-                                context.push('/track/${n.orderId}');
+                                final isSeller =
+                                    context.read<AuthViewModel>().role ==
+                                    AccountRole.seller;
+                                context.push(
+                                  isSeller
+                                      ? '/seller/order/${n.orderId}'
+                                      : '/track/${n.orderId}',
+                                );
                               }
                             },
                             child: Row(
@@ -1581,40 +2012,6 @@ class ProfileScreen extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             AppCard(
-              color: AppColors.ubeLight,
-              child: Row(
-                children: [
-                  const Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Seller mode',
-                          style: TextStyle(fontWeight: FontWeight.w800),
-                        ),
-                        Text(
-                          'Switch to manage your store',
-                          style: TextStyle(
-                            color: AppColors.muted,
-                            fontSize: 11,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Switch(
-                    value: auth.mode == AppMode.seller,
-                    activeTrackColor: AppColors.ube,
-                    onChanged: (v) => switchMode(
-                      context,
-                      v ? AppMode.seller : AppMode.customer,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            AppCard(
               padding: EdgeInsets.zero,
               child: Column(
                 children: [
@@ -1632,14 +2029,6 @@ class ProfileScreen extends StatelessWidget {
                     Icons.notifications_none,
                     'Notifications',
                     () => context.push('/notifications'),
-                  ),
-                  _row(
-                    Icons.storefront_outlined,
-                    auth.hasStore ? 'My store' : 'Open my store',
-                    () => auth.hasStore
-                        ? switchMode(context, AppMode.seller)
-                        : context.push('/open-store'),
-                    divider: false,
                   ),
                 ],
               ),

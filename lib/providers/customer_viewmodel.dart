@@ -32,7 +32,9 @@ class CustomerViewModel extends BaseViewModel {
     return repo.stores.where((s) {
       if (category != 'All' && s.category != category) return false;
       if (q.isEmpty) return true;
-      final dish = repo.itemsOf(s.id).any((i) => i.name.toLowerCase().contains(q));
+      final dish = repo
+          .itemsOf(s.id, dayOffset: dayIndex)
+          .any((i) => i.name.toLowerCase().contains(q));
       return s.name.toLowerCase().contains(q) ||
           s.category.toLowerCase().contains(q) ||
           dish;
@@ -41,12 +43,19 @@ class CustomerViewModel extends BaseViewModel {
 
   Store? store(String id) => repo.storeById(id);
 
-  int portionsLeft(Store s) => repo.portionsLeft(s.id);
+  RatingSummary? storeRating(String storeId) => repo.storeRating(storeId);
+
+  RatingSummary? menuItemRating(String itemId) =>
+      repo.menuItemRating(itemId);
+
+  int portionsLeft(Store s) => repo
+      .itemsOf(s.id, dayOffset: dayIndex)
+      .fold(0, (total, item) => total + item.left);
 
   List<MenuItem> menuOf(Store s) => repo.itemsOf(s.id, dayOffset: dayIndex);
 
   MenuItem? item(String storeId, String itemId) {
-    for (final i in repo.itemsOf(storeId)) {
+    for (final i in repo.menuForStore(storeId)) {
       if (i.id == itemId) return i;
     }
     return null;
@@ -69,6 +78,10 @@ class CustomerViewModel extends BaseViewModel {
 
   void nextDay() => setDay((dayIndex + 1) % days.length);
 
-  void report(String storeId, String reason, String details) =>
+  void reportStore({
+    required String storeId,
+    required String reason,
+    required String details,
+  }) =>
       repo.reportStore(storeId: storeId, reason: reason, details: details);
 }

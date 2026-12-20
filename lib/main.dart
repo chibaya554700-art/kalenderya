@@ -1,5 +1,6 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import 'app_router.dart';
@@ -16,11 +17,13 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   await AppRepository.instance.initialize();
-  runApp(const KalenderyaApp());
+  runApp(KalenderyaApp(router: buildAppRouter(AppRepository.instance)));
 }
 
 class KalenderyaApp extends StatelessWidget {
-  const KalenderyaApp({super.key});
+  const KalenderyaApp({super.key, required this.router});
+
+  final GoRouter router;
 
   @override
   Widget build(BuildContext context) {
@@ -47,7 +50,7 @@ class KalenderyaApp extends StatelessWidget {
         title: 'Kalenderya',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light,
-        routerConfig: appRouter,
+        routerConfig: router,
       ),
     );
   }

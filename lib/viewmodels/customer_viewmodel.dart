@@ -69,6 +69,14 @@ class CustomerViewModel extends BaseViewModel {
 
   void nextDay() => setDay((dayIndex + 1) % days.length);
 
+  void reportStore({
+    required String storeId,
+    required String reason,
+    required String details,
+  }) =>
+      repo.reportStore(storeId: storeId, reason: reason, details: details);
+
+  // Old name, kept so older screens still compile.
   void report(String storeId, String reason, String details) =>
       repo.reportStore(storeId: storeId, reason: reason, details: details);
 }

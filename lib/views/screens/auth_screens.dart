@@ -1,37 +1,15 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../../models/models.dart';
 import '../../providers/auth_viewmodel.dart';
 
 // ------------------------------------------------------------ 01 Splash
-class SplashScreen extends StatefulWidget {
+class SplashScreen extends StatelessWidget {
   const SplashScreen({super.key});
-
-  @override
-  State<SplashScreen> createState() => _SplashScreenState();
-}
-
-class _SplashScreenState extends State<SplashScreen> {
-  Timer? _timer;
-
-  @override
-  void initState() {
-    super.initState();
-    _timer = Timer(const Duration(seconds: 2), () {
-      if (mounted) context.go('/welcome');
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -297,6 +275,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
   final _pass = TextEditingController();
   bool _hide = true;
   bool _agree = false;
+  AccountRole _role = AccountRole.customer;
 
   @override
   void dispose() {
@@ -315,8 +294,11 @@ class _SignUpScreenState extends State<SignUpScreen> {
       _phone.text,
       _email.text,
       _pass.text,
+      _role,
     );
-    if (created && mounted) context.go('/home');
+    if (created && mounted) {
+      context.go(_role == AccountRole.seller ? '/open-store' : '/home');
+    }
   }
 
   Widget _label(String t) => Padding(
@@ -349,8 +331,31 @@ class _SignUpScreenState extends State<SignUpScreen> {
                 const ScreenTitle('Create your account'),
                 const SizedBox(height: 4),
                 const Text(
-                  'Free to use. Everyone starts as a customer.',
+                  'Choose how you will use Kalenderya.',
                   style: TextStyle(color: AppColors.muted, fontSize: 13),
+                ),
+                _label('Account type'),
+                SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<AccountRole>(
+                    segments: const [
+                      ButtonSegment(
+                        value: AccountRole.customer,
+                        label: Text("I'm a Customer"),
+                        icon: Icon(Icons.restaurant_outlined),
+                      ),
+                      ButtonSegment(
+                        value: AccountRole.seller,
+                        label: Text("I'm a Seller"),
+                        icon: Icon(Icons.storefront_outlined),
+                      ),
+                    ],
+                    selected: {_role},
+                    onSelectionChanged: busy
+                        ? null
+                        : (selection) =>
+                              setState(() => _role = selection.first),
+                  ),
                 ),
                 _label('Full name'),
                 TextFormField(
@@ -477,11 +482,11 @@ class _LoginScreenState extends State<LoginScreen> {
   bool get _ready => _email.text.trim().isNotEmpty && _pass.text.isNotEmpty;
 
   Future<void> _submit() async {
-    final ok = await context.read<AuthViewModel>().login(
-      _email.text,
-      _pass.text,
-    );
-    if (ok && mounted) context.go('/home');
+    final auth = context.read<AuthViewModel>();
+    final ok = await auth.login(_email.text, _pass.text);
+    if (ok && mounted) {
+      context.go(auth.role == AccountRole.seller ? '/seller' : '/home');
+    }
   }
 
   @override

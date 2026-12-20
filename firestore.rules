@@ -5,26 +5,102 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function profile(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
+
+    function isCustomer() {
+      return signedIn() && profile(request.auth.uid).role == 'customer';
+    }
+
+    function isSeller() {
+      return signedIn() && profile(request.auth.uid).role == 'seller';
+    }
+
     function ownsStore(storeId) {
-      return signedIn()
+      return isSeller()
+        && profile(request.auth.uid).storeId == storeId
         && get(/databases/$(database)/documents/stores/$(storeId)).data.ownerId
           == request.auth.uid;
     }
 
     function ownsStoreAfter(storeId) {
       return signedIn()
-        && getAfter(/databases/$(database)/documents/stores/$(storeId)).data.ownerId
-          == request.auth.uid;
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'seller'
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.storeId == storeId
+        && getAfter(/databases/$(database)/documents/stores/$(storeId)).data.ownerId == request.auth.uid;
+    }
+
+    function validStoreClaim(userId) {
+      return resource.data.role == 'seller'
+        && resource.data.storeId == null
+        && request.resource.data.storeId is string
+        && getAfter(/databases/$(database)/documents/stores/$(request.resource.data.storeId)).data.ownerId
+          == userId;
+    }
+
+    function validProfileUpdate(userId) {
+      return signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.role in ['customer', 'seller']
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['name', 'phone', 'email', 'storeId', 'updatedAt'])
+        && (request.resource.data.storeId == resource.data.storeId
+          || validStoreClaim(userId));
+    }
+
+    function validReportCountUpdate(storeId) {
+      let report = getAfter(/databases/$(database)/documents/reports/$(request.resource.data.lastReportId)).data;
+      return isCustomer()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['reportCount', 'lastReportId', 'updatedAt'])
+        && request.resource.data.reportCount == resource.data.reportCount + 1
+        && report.storeId == storeId
+        && report.reporterId == request.auth.uid;
+    }
+
+    function validOrderRating(orderId, ratingId) {
+      let order = get(/databases/$(database)/documents/orders/$(orderId)).data;
+      return isCustomer()
+        && order.customerId == request.auth.uid
+        && order.status == 'completed'
+        && request.resource.data.storeId == order.storeId
+        && request.resource.data.rating is int
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5
+        && request.resource.data.keys().hasOnly([
+          'storeId', 'subjectType', 'subjectId', 'rating', 'createdAt'
+        ])
+        && ((ratingId == 'store'
+              && request.resource.data.subjectType == 'store'
+              && request.resource.data.subjectId == order.storeId)
+            || (ratingId != 'store'
+              && request.resource.data.subjectType == 'item'
+              && request.resource.data.subjectId == ratingId
+              && order.lines.keys().hasAny([ratingId])));
     }
 
     match /users/{userId} {
-      allow read, write: if signedIn() && request.auth.uid == userId;
+      allow read: if signedIn() && request.auth.uid == userId;
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.role in ['customer', 'seller']
+        && request.resource.data.storeId == null;
+      allow update: if validProfileUpdate(userId);
+      allow delete: if false;
 
       match /notifications/{notificationId} {
         allow read, update, delete: if signedIn() && request.auth.uid == userId;
         allow create: if signedIn()
           && (request.auth.uid == userId
-            || (request.resource.data.orderId is string
+            || (isCustomer()
+              && request.resource.data.orderId is string
+              && get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.customerId == request.auth.uid
+              && get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.storeId == profile(userId).storeId
+              && profile(userId).role == 'seller')
+            || (isSeller()
+              && request.resource.data.orderId is string
               && get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.customerId == userId
               && ownsStore(get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.storeId)));
       }
@@ -33,36 +109,30 @@ service cloud.firestore {
     match /stores/{storeId} {
       allow read: if resource.data.isActive == true
         || (signedIn() && resource.data.ownerId == request.auth.uid);
-      allow create: if signedIn()
-        && request.resource.data.ownerId == request.auth.uid;
-      allow update: if (signedIn() && resource.data.ownerId == request.auth.uid)
-        || validReportCountUpdate();
-      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
-
-      function validReportCountUpdate() {
-        let report = getAfter(/databases/$(database)/documents/reports/$(request.resource.data.lastReportId)).data;
-        return signedIn()
-          && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['reportCount', 'lastReportId', 'updatedAt'])
-          && request.resource.data.reportCount == resource.data.reportCount + 1
-          && report.storeId == storeId
-          && report.reporterId == request.auth.uid;
-      }
+      allow create: if isSeller()
+        && request.resource.data.ownerId == request.auth.uid
+        && profile(request.auth.uid).storeId == null
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.storeId == storeId;
+      allow update: if (ownsStore(storeId)
+          && request.resource.data.ownerId == resource.data.ownerId)
+        || validReportCountUpdate(storeId);
+      allow delete: if ownsStore(storeId);
     }
 
     match /menuItems/{itemId} {
       allow read: if true;
-      allow create: if ownsStoreAfter(request.resource.data.storeId);
+      allow create: if ownsStore(request.resource.data.storeId)
+        || ownsStoreAfter(request.resource.data.storeId);
       allow delete: if ownsStore(resource.data.storeId);
       allow update: if ownsStore(resource.data.storeId)
-        || customerStockChange();
+        || customerStockChange(itemId);
 
-      function customerStockChange() {
+      function customerStockChange(itemId) {
         let orderId = request.resource.data.lastOrderId;
         let order = getAfter(/databases/$(database)/documents/orders/$(orderId)).data;
-        let line = order.lines[resource.data.id];
+        let line = order.lines[itemId];
         let delta = request.resource.data.stockRemaining - resource.data.stockRemaining;
-        return signedIn()
+        return isCustomer()
           && request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(['stockRemaining', 'lastOrderId', 'updatedAt'])
           && line is map
@@ -74,25 +144,34 @@ service cloud.firestore {
     }
 
     match /orders/{orderId} {
-      allow read: if signedIn()
-        && (resource.data.customerId == request.auth.uid
-          || ownsStore(resource.data.storeId));
-      allow create: if signedIn()
+      allow read: if (isCustomer() && resource.data.customerId == request.auth.uid)
+        || ownsStore(resource.data.storeId);
+      allow create: if isCustomer()
         && request.resource.data.customerId == request.auth.uid
         && request.resource.data.status == 'pending'
         && request.resource.data.lines is map;
-      allow update: if ownsStore(resource.data.storeId)
-        || (signedIn()
+      allow update: if (ownsStore(resource.data.storeId)
+          && request.resource.data.customerId == resource.data.customerId
+          && request.resource.data.storeId == resource.data.storeId
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'paid', 'updatedAt']))
+        || (isCustomer()
           && resource.data.customerId == request.auth.uid
           && resource.data.status == 'pending'
           && request.resource.data.status == 'cancelled'
           && request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(['status', 'updatedAt']));
       allow delete: if ownsStore(resource.data.storeId);
+
+      match /ratings/{ratingId} {
+        allow read: if true;
+        allow create: if validOrderRating(orderId, ratingId);
+        allow update, delete: if false;
+      }
     }
 
     match /reports/{reportId} {
-      allow create: if signedIn()
+      allow create: if isCustomer()
         && request.resource.data.reporterId == request.auth.uid;
       allow read, update, delete: if false;
     }

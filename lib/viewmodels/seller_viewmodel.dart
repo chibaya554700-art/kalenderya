@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'package:image_picker/image_picker.dart';
+
 import '../core/base_viewmodel.dart';
 import '../models/models.dart';
 
@@ -117,16 +119,23 @@ class SellerViewModel extends BaseViewModel {
     repo.itemChanged(item);
   }
 
-  void saveItem({
+  Future<void> saveItem({
     MenuItem? existing,
     required String name,
     required int price,
     required String description,
     required int portions,
     required bool available,
-  }) {
+    XFile? photo,
+    bool removePhoto = false,
+  }) async {
     final s = store;
     if (s == null) return;
+    final itemId = existing?.id ?? repo.nextItemId(s.id);
+    var photoData = removePhoto ? null : existing?.photoData;
+    if (photo != null) {
+      photoData = await repo.encodeMenuPhoto(photo);
+    }
     if (existing != null) {
       final diff = portions - existing.stockLimit;
       existing
@@ -135,12 +144,13 @@ class SellerViewModel extends BaseViewModel {
         ..description = description
         ..stockLimit = portions
         ..stockRemaining = (existing.stockRemaining + diff).clamp(0, portions)
-        ..isAvailable = available;
-      repo.itemChanged(existing);
+        ..isAvailable = available
+        ..photoData = photoData;
+      await repo.updateMenuItem(existing);
     } else {
-      repo.saveItem(
+      await repo.saveItem(
         MenuItem(
-          id: repo.nextItemId(s.id),
+          id: itemId,
           storeId: s.id,
           name: name,
           price: price,
@@ -148,6 +158,7 @@ class SellerViewModel extends BaseViewModel {
           stockLimit: portions,
           stockRemaining: portions,
           isAvailable: available,
+          photoData: photoData,
         ),
       );
     }
@@ -156,20 +167,11 @@ class SellerViewModel extends BaseViewModel {
   void deleteItem(MenuItem item) => repo.deleteItem(item);
 
   // ---- orders
-  void accept(Order o) => repo.updateStatus(o, OrderStatus.confirmed);
-  void decline(Order o) => repo.cancelOrder(o, OrderStatus.declined);
+  void accept(Order o) => repo.acceptOrder(o);
+  void decline(Order o) => repo.declineOrder(o);
   void markPaid(Order o) => repo.markPaid(o);
 
   void advance(Order o) {
-    switch (o.status) {
-      case OrderStatus.confirmed:
-        repo.updateStatus(o, OrderStatus.preparing);
-      case OrderStatus.preparing:
-        repo.updateStatus(o, OrderStatus.ready);
-      case OrderStatus.ready:
-        repo.updateStatus(o, OrderStatus.completed);
-      default:
-        break;
-    }
+    repo.advanceOrder(o);
   }
 }
